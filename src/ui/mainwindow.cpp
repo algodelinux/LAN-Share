@@ -26,6 +26,9 @@
 #include <QtDebug>
 #include <QListView>
 #include <QTreeView>
+#include <QTableView>
+#include <QHeaderView>
+#include <QAbstractItemView>
 
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
@@ -62,13 +65,37 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->senderTableView->setModel(mSenderModel);
     ui->receiverTableView->setModel(mReceiverModel);
 
-    ui->senderTableView->setColumnWidth((int)TransferTableModel::Column::FileName, 340);
-    ui->senderTableView->setColumnWidth((int)TransferTableModel::Column::Progress, 160);
+    setupTransferView(ui->senderTableView);
+    setupTransferView(ui->receiverTableView);
 
-    ui->receiverTableView->setColumnWidth((int)TransferTableModel::Column::FileName, 340);
-    ui->receiverTableView->setColumnWidth((int)TransferTableModel::Column::Progress, 160);
+    ui->uploadsHeader->setProperty("header", true);
+    ui->downloadsHeader->setProperty("header", true);
+    ui->uploadsIcon->setProperty("dim", true);
+    ui->downloadsIcon->setProperty("dim", true);
+
+    setMinimumSize(760, 480);
 
     connectSignals();
+}
+
+void MainWindow::setupTransferView(QTableView* view)
+{
+    view->setAlternatingRowColors(true);
+    view->setShowGrid(false);
+    view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view->setSelectionMode(QAbstractItemView::SingleSelection);
+    view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    view->verticalHeader()->setDefaultSectionSize(34);
+    view->verticalHeader()->setMinimumSectionSize(34);
+
+    QHeaderView* header = view->horizontalHeader();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode((int)TransferTableModel::Column::Peer, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode((int)TransferTableModel::Column::FileName, QHeaderView::Stretch);
+    header->setSectionResizeMode((int)TransferTableModel::Column::FileSize, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode((int)TransferTableModel::Column::State, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode((int)TransferTableModel::Column::Progress, QHeaderView::Fixed);
+    view->setColumnWidth((int)TransferTableModel::Column::Progress, 170);
 }
 
 MainWindow::~MainWindow()
@@ -160,7 +187,12 @@ void MainWindow::connectSignals()
 void MainWindow::sendFile(const QString& folderName, const QString &filePath, const Device &receiver)
 {
     Sender* sender = new Sender(receiver, folderName, filePath, this);
-    sender->start();
+    if (!sender->start()) {
+        QMessageBox::warning(this, tr("Send failed"),
+                             tr("Cannot open file:\n%1").arg(filePath));
+        sender->deleteLater();
+        return;
+    }
     mSenderModel->insertTransfer(sender);
     QModelIndex progressIdx = mSenderModel->index(0, (int)TransferTableModel::Column::Progress);
 
@@ -282,11 +314,13 @@ void MainWindow::onSenderTableSelectionChanged(const QItemSelection &selected, c
         QModelIndex first = selected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mSenderModel->getTransferInfo(first.row());
-            ui->resumeSenderBtn->setEnabled(ti->canResume());
-            ui->pauseSenderBtn->setEnabled(ti->canPause());
-            ui->cancelSenderBtn->setEnabled(ti->canCancel());
+            if (ti) {
+                ui->resumeSenderBtn->setEnabled(ti->canResume());
+                ui->pauseSenderBtn->setEnabled(ti->canPause());
+                ui->cancelSenderBtn->setEnabled(ti->canCancel());
 
-            connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
+                connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
+            }
         }
 
     }
@@ -296,7 +330,8 @@ void MainWindow::onSenderTableSelectionChanged(const QItemSelection &selected, c
         QModelIndex first = deselected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mSenderModel->getTransferInfo(first.row());
-            disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
+            if (ti)
+                disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
         }
 
     }
@@ -362,11 +397,13 @@ void MainWindow::onReceiverTableSelectionChanged(const QItemSelection &selected,
         QModelIndex first = selected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mReceiverModel->getTransferInfo(first.row());
-            ui->resumeReceiverBtn->setEnabled(ti->canResume());
-            ui->pauseReceiverBtn->setEnabled(ti->canPause());
-            ui->cancelReceiverBtn->setEnabled(ti->canCancel());
+            if (ti) {
+                ui->resumeReceiverBtn->setEnabled(ti->canResume());
+                ui->pauseReceiverBtn->setEnabled(ti->canPause());
+                ui->cancelReceiverBtn->setEnabled(ti->canCancel());
 
-            connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
+                connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
+            }
         }
 
     }
@@ -376,7 +413,8 @@ void MainWindow::onReceiverTableSelectionChanged(const QItemSelection &selected,
         QModelIndex first = deselected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mReceiverModel->getTransferInfo(first.row());
-            disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
+            if (ti)
+                disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
         }
 
     }
@@ -416,6 +454,8 @@ void MainWindow::onSenderTableContextMenuRequested(const QPoint& pos)
 
     if (currIndex.isValid()) {
         TransferInfo* ti = mSenderModel->getTransferInfo(currIndex.row());
+        if (!ti)
+            return;
         TransferState state = ti->getState();
         bool enableRemove = state == TransferState::Finish ||
                             state == TransferState::Cancelled ||
@@ -458,6 +498,8 @@ void MainWindow::onReceiverTableContextMenuRequested(const QPoint& pos)
 
     if (currIndex.isValid()) {
         TransferInfo* ti = mReceiverModel->getTransferInfo(currIndex.row());
+        if (!ti)
+            return;
         TransferState state = ti->getState();
         bool enableFileMenu = state == TransferState::Finish;
         bool enableRemove = state == TransferState::Finish ||
@@ -467,7 +509,7 @@ void MainWindow::onReceiverTableContextMenuRequested(const QPoint& pos)
 
         mRecOpenAction->setEnabled(enableFileMenu);
         mRecOpenFolderAction->setEnabled(enableFileMenu);
-        mRecRemoveAction->setEnabled(enableFileMenu | enableRemove);
+        mRecRemoveAction->setEnabled(enableFileMenu || enableRemove);
         mRecDeleteAction->setEnabled(enableFileMenu);
         mRecPauseAction->setEnabled(ti->canPause());
         mRecResumeAction->setEnabled(ti->canResume());
@@ -494,6 +536,8 @@ void MainWindow::onReceiverTableContextMenuRequested(const QPoint& pos)
 void MainWindow::openSenderFileInCurrentIndex()
 {
     QModelIndex currIndex = ui->senderTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mSenderModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString fileName = mSenderModel->data(fileNameIndex).toString();
 
@@ -503,6 +547,8 @@ void MainWindow::openSenderFileInCurrentIndex()
 void MainWindow::openSenderFolderInCurrentIndex()
 {
     QModelIndex currIndex = ui->senderTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mSenderModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString dir = QFileInfo(mSenderModel->data(fileNameIndex).toString()).absoluteDir().absolutePath();
 
@@ -512,12 +558,16 @@ void MainWindow::openSenderFolderInCurrentIndex()
 void MainWindow::removeSenderItemInCurrentIndex()
 {
     QModelIndex currIndex = ui->senderTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     mSenderModel->removeTransfer(currIndex.row());
 }
 
 void MainWindow::openReceiverFileInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mReceiverModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString fileName = mReceiverModel->data(fileNameIndex).toString();
 
@@ -527,6 +577,8 @@ void MainWindow::openReceiverFileInCurrentIndex()
 void MainWindow::openReceiverFolderInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mReceiverModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString dir = QFileInfo(mReceiverModel->data(fileNameIndex).toString()).absoluteDir().absolutePath();
 
@@ -536,17 +588,24 @@ void MainWindow::openReceiverFolderInCurrentIndex()
 void MainWindow::removeReceiverItemInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     mReceiverModel->removeTransfer(currIndex.row());
 }
 
 void MainWindow::deleteReceiverFileInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mReceiverModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString fileName = mReceiverModel->data(fileNameIndex).toString();
 
-    QString str = "Are you sure wants to delete<p>" + fileName + "?";
-    QMessageBox::StandardButton ret = QMessageBox::question(this, tr("Delete"), str);
+    QString str = tr("Are you sure you want to delete this file from disk?<br><br><b>%1</b>")
+                  .arg(fileName.toHtmlEscaped());
+    QMessageBox::StandardButton ret = QMessageBox::question(this, tr("Delete file"), str,
+                                                            QMessageBox::Yes | QMessageBox::No,
+                                                            QMessageBox::No);
     if (ret == QMessageBox::Yes) {
         QFile::remove(fileName);
         mReceiverModel->removeTransfer(currIndex.row());
@@ -577,35 +636,40 @@ void MainWindow::quitApp()
 
 void MainWindow::setupToolbar()
 {
-    QMenu* sendMenu = new QMenu();
+    QMenu* sendMenu = new QMenu(this);
     sendMenu->addAction(mSendFilesAction);
     sendMenu->addAction(mSendFolderAction);
 
-    QToolButton* sendBtn = new QToolButton();
+    QToolButton* sendBtn = new QToolButton(this);
     sendBtn->setPopupMode(QToolButton::InstantPopup);
-    sendBtn->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    sendBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    sendBtn->setIconSize(QSize(24, 24));
     sendBtn->setText(tr("Send"));
     sendBtn->setIcon(QIcon(":/img/send.png"));
     sendBtn->setMenu(sendMenu);
+    sendBtn->setCursor(Qt::PointingHandCursor);
     ui->mainToolBar->addWidget(sendBtn);
     ui->mainToolBar->addSeparator();
 
     ui->mainToolBar->addAction(mSettingsAction);
 
-    QWidget* spacer = new QWidget();
-    spacer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    QWidget* spacer = new QWidget(this);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     ui->mainToolBar->addWidget(spacer);
 
-    QMenu* menu = new QMenu();
+    QMenu* menu = new QMenu(this);
     menu->addAction(mAboutAction);
     menu->addAction(mAboutQtAction);
 
-    QToolButton* aboutBtn = new QToolButton();
+    QToolButton* aboutBtn = new QToolButton(this);
     aboutBtn->setText(tr("About"));
     aboutBtn->setToolTip(tr("About this program"));
     aboutBtn->setIcon(QIcon(":/img/about.png"));
+    aboutBtn->setIconSize(QSize(24, 24));
+    aboutBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     aboutBtn->setMenu(menu);
     aboutBtn->setPopupMode(QToolButton::InstantPopup);
+    aboutBtn->setCursor(Qt::PointingHandCursor);
     ui->mainToolBar->addWidget(aboutBtn);
 }
 

@@ -54,7 +54,7 @@ bool Sender::start()
         emit mInfo->fileOpened();
     }
 
-    if (mFileSize > 0) {
+    if (ok) {
         QHostAddress receiverAddress = mReceiverDev.getAddress();
         setSocket(new QTcpSocket(this));
         mSocket->connectToHost(receiverAddress, Settings::instance()->getTransferPort(), QAbstractSocket::ReadWrite);
@@ -99,10 +99,15 @@ void Sender::onConnected()
 {
     mInfo->setState(TransferState::Transfering);
     sendHeader();
+    if (mBytesRemaining <= 0)
+        finish();
 }
 
 void Sender::onDisconnected()
 {
+    TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled)
+        return;
     mInfo->setState(TransferState::Disconnected);
     emit mInfo->errorOcurred(tr("Receiver disconnected"));
 }
@@ -119,6 +124,7 @@ void Sender::onBytesWritten(qint64 bytes)
 void Sender::finish()
 {
     mFile->close();
+    mInfo->setProgress(100);
     mInfo->setState(TransferState::Finish);
     emit mInfo->done();
 

@@ -17,17 +17,26 @@
 */
 
 #include <QApplication>
+#include <QStyleFactory>
+#include <QStyle>
+#include <QIcon>
 #include <QtDebug>
 
 #include "settings.h"
 #include "ui/mainwindow.h"
 #include "singleinstance.h"
 #include "util.h"
+#include "theme.h"
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
+
+    if (QStyle* fusion = QStyleFactory::create("Fusion"))
+        QApplication::setStyle(fusion);
+    app.setWindowIcon(QIcon(":/img/icon.png"));
+    app.setStyleSheet(Theme::styleSheet());
 
     SingleInstance si(PROGRAM_NAME);
     if (si.hasPreviousInstance()) {

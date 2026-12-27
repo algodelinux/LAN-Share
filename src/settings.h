@@ -45,7 +45,11 @@ const QString SETTINGS_FILE{"LANSConfig"};
 class Settings
 {
 public:
-    static Settings* instance() { return obj; }
+    static Settings* instance() {
+        if (!obj)
+            obj = new Settings;
+        return obj;
+    }
 
     quint16 getBroadcastPort() const;
     quint16 getTransferPort() const;

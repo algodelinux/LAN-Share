@@ -17,6 +17,7 @@ RC_ICONS += img/icon.ico
 SOURCES += main.cpp\
     settings.cpp \
     util.cpp \
+    theme.cpp \
     singleinstance.cpp \
     ui/mainwindow.cpp \
     ui/receiverselectordialog.cpp \
@@ -34,6 +35,7 @@ SOURCES += main.cpp\
 
 HEADERS += settings.h \
     util.h \
+    theme.h \
     singleinstance.h \
     ui/mainwindow.h \
     ui/receiverselectordialog.h \

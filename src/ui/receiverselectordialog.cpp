@@ -17,6 +17,7 @@
 */
 
 #include <QMessageBox>
+#include <QStyle>
 
 #include "receiverselectordialog.h"
 #include "ui_receiverselectordialog.h"
@@ -30,6 +31,11 @@ ReceiverSelectorDialog::ReceiverSelectorDialog(DeviceListModel* model, QWidget *
     mModel(model)
 {
     ui->setupUi(this);
+
+    ui->label->setProperty("header", true);
+    ui->pushButton->setObjectName("primaryButton");
+    ui->pushButton->style()->unpolish(ui->pushButton);
+    ui->pushButton->style()->polish(ui->pushButton);
 
     ui->listView->setModel(mModel);
     ui->listView->setCurrentIndex(QModelIndex());

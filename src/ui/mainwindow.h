@@ -27,6 +27,8 @@
 #include "transfer/devicebroadcaster.h"
 #include "transfer/transferserver.h"
 
+class QTableView;
+
 namespace Ui {
 class MainWindow;
 }
@@ -92,6 +94,7 @@ private:
     void setupActions();
     void setupToolbar();
     void setupSystrayIcon();
+    void setupTransferView(QTableView* view);
     void connectSignals();
     void sendFile(const QString& folderName, const QString& fileName, const Device& receiver);
     void selectReceiversAndSendTheFiles(QVector<QPair<QString, QString> > dirNameAndFullPath);

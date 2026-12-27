@@ -57,14 +57,20 @@ void Receiver::cancel()
         mInfo->setProgress(0);
         clearReadBuffer();
         writePacket(0, PacketType::Cancel, QByteArray());
-        mFile->remove();
+        if (mFile) {
+            mFile->close();
+            mFile->remove();
+        }
     }
 }
 
 void Receiver::onDisconnected()
 {
+    TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled)
+        return;
     mInfo->setState(TransferState::Disconnected);
-    emit mInfo->errorOcurred("Sender disconnected");
+    emit mInfo->errorOcurred(tr("Sender disconnected"));
 }
 
 void Receiver::processHeaderPacket(QByteArray& data)
@@ -120,8 +126,10 @@ void Receiver::processFinishPacket(QByteArray& data)
 {
     Q_UNUSED(data);
 
+    mInfo->setProgress(100);
     mInfo->setState(TransferState::Finish);
-    mFile->close();
+    if (mFile)
+        mFile->close();
     mSocket->disconnectFromHost();
     emit mInfo->done();
 }
@@ -133,6 +141,9 @@ void Receiver::processCancelPacket(QByteArray& data)
     mInfo->setState(TransferState::Cancelled);
     mInfo->setProgress(0);
     clearReadBuffer();
-    mFile->remove();
+    if (mFile) {
+        mFile->close();
+        mFile->remove();
+    }
     mSocket->disconnectFromHost();
 }

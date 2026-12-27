@@ -95,8 +95,11 @@ QString Util::getUniqueFileName(const QString& fileName, const QString& folderPa
     QString fPath = originalFilePath;
     while (QFile::exists(fPath)) {
         QFileInfo fInfo(originalFilePath);
-        QString baseName = fInfo.baseName() + " (" + QString::number(count) + ")";
-        fPath = folderPath + QDir::separator() + baseName + "." + fInfo.completeSuffix();
+        QString baseName = fInfo.completeBaseName() + " (" + QString::number(count) + ")";
+        QString suffix = fInfo.suffix();
+        fPath = folderPath + QDir::separator() + baseName;
+        if (!suffix.isEmpty())
+            fPath += "." + suffix;
         count++;
     }
 

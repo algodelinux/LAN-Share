@@ -97,7 +97,8 @@ void TransferTableModel::insertTransfer(Transfer *t)
     beginInsertRows(QModelIndex(), 0, 0);
     mTransfers.prepend(t);
     endInsertRows();
-    emit dataChanged(index(1, 0), index(mTransfers.size()-1, (int) Column::Count));
+    if (mTransfers.size() > 1)
+        emit dataChanged(index(1, 0), index(mTransfers.size()-1, (int) Column::Count - 1));
 
     TransferInfo* info = t->getTransferInfo();
     connect(info, &TransferInfo::fileOpened, [=]() {
@@ -146,7 +147,8 @@ Transfer* TransferTableModel::getTransfer(int index) const
 
 TransferInfo* TransferTableModel::getTransferInfo(int index) const
 {
-    return getTransfer(index)->getTransferInfo();
+    Transfer* t = getTransfer(index);
+    return t ? t->getTransferInfo() : nullptr;
 }
 
 void TransferTableModel::removeTransfer(int index)

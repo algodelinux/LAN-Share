@@ -31,7 +31,7 @@
 #define DefaultFileBufferSize       98304   // 96 KB
 #define MaxFileBufferSize           1024*1024 // 1 MB
 
-Settings* Settings::obj = new Settings;
+Settings* Settings::obj = nullptr;
 Settings::Settings()
 {
     mThisDevice = Device();
