@@ -24,6 +24,35 @@
 #include "receiver.h"
 #include "settings.h"
 
+namespace {
+bool isSafeFileName(const QString& fileName)
+{
+    return !fileName.isEmpty() && fileName != "." && fileName != ".." &&
+           !fileName.contains('/') && !fileName.contains('\\') &&
+           !fileName.contains(':') && !fileName.contains(QChar(0));
+}
+
+bool isSafeFolderName(const QString& folderName)
+{
+    if (folderName.isEmpty())
+        return true;
+    if (folderName.startsWith('/') || folderName.startsWith('\\') ||
+        folderName.contains(QChar(0)) || QDir::isAbsolutePath(folderName))
+        return false;
+
+    QString normalized = folderName;
+    normalized.replace('\\', '/');
+    const QStringList components = normalized.split('/', Qt::SkipEmptyParts);
+    if (components.isEmpty())
+        return false;
+    for (const QString& component : components) {
+        if (component == "." || component == ".." || component.contains(':'))
+            return false;
+    }
+    return true;
+}
+}
+
 Receiver::Receiver(const Device& sender, QTcpSocket* socket, QObject* parent)
     : Transfer(socket, parent), mSenderDev(sender), mFileSize(0), mBytesRead(0)
 {
@@ -67,7 +96,8 @@ void Receiver::cancel()
 void Receiver::onDisconnected()
 {
     TransferState state = mInfo->getState();
-    if (state == TransferState::Finish || state == TransferState::Cancelled)
+    if (state == TransferState::Finish || state == TransferState::Cancelled ||
+        state == TransferState::Disconnected)
         return;
     mInfo->setState(TransferState::Disconnected);
     emit mInfo->errorOcurred(tr("Sender disconnected"));
@@ -81,6 +111,14 @@ void Receiver::processHeaderPacket(QByteArray& data)
 
     QString fileName = obj.value("name").toString();
     QString folderName = obj.value("folder").toString();
+    if (!isSafeFileName(fileName) || !isSafeFolderName(folderName)) {
+        mInfo->setState(TransferState::Disconnected);
+        emit mInfo->errorOcurred(tr("Invalid file path"));
+        clearReadBuffer();
+        mSocket->disconnectFromHost();
+        return;
+    }
+
     QString dstFolderPath = Settings::instance()->getDownloadDir();
     if (!folderName.isEmpty())
         dstFolderPath = dstFolderPath + QDir::separator() + folderName;
@@ -118,7 +156,8 @@ void Receiver::processDataPacket(QByteArray& data)
         mFile->write(data);
         mBytesRead += data.size();
 
-        mInfo->setProgress( (int)(mBytesRead * 100 / mFileSize) );
+        if (mFileSize > 0)
+            mInfo->setProgress( (int)(mBytesRead * 100 / mFileSize) );
     }
 }
 
@@ -126,10 +165,26 @@ void Receiver::processFinishPacket(QByteArray& data)
 {
     Q_UNUSED(data);
 
+    TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled ||
+        state == TransferState::Disconnected)
+        return;
+
+    if (!mFile || !mFile->isOpen() || mBytesRead != mFileSize) {
+        if (mFile) {
+            mFile->close();
+            mFile->remove();
+        }
+        mInfo->setState(TransferState::Disconnected);
+        emit mInfo->errorOcurred(tr("Incomplete transfer"));
+        clearReadBuffer();
+        mSocket->disconnectFromHost();
+        return;
+    }
+
     mInfo->setProgress(100);
     mInfo->setState(TransferState::Finish);
-    if (mFile)
-        mFile->close();
+    mFile->close();
     mSocket->disconnectFromHost();
     emit mInfo->done();
 }

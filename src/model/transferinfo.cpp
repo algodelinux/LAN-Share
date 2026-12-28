@@ -66,7 +66,8 @@ void TransferInfo::setState(TransferState newState)
         case TransferState::Waiting : {
             if (newState == TransferState::Transfering ||
                     newState == TransferState::Cancelled ||
-                    newState == TransferState::Paused) {
+                    newState == TransferState::Paused ||
+                    newState == TransferState::Disconnected) {
                 mState = newState;
                 emit stateChanged(mState);
             }
