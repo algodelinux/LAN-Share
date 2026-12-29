@@ -26,6 +26,7 @@ class Theme
 public:
     static bool isDark();
     static QString styleSheet();
+    static QString styleSheet(bool dark);
 };
 
 #endif // THEME_H

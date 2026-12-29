@@ -36,7 +36,6 @@ int main(int argc, char *argv[])
     if (QStyle* fusion = QStyleFactory::create("Fusion"))
         QApplication::setStyle(fusion);
     app.setWindowIcon(QIcon(":/img/icon.png"));
-    app.setStyleSheet(Theme::styleSheet());
 
     SingleInstance si(PROGRAM_NAME);
     if (si.hasPreviousInstance()) {
@@ -53,6 +52,7 @@ int main(int argc, char *argv[])
     app.setApplicationVersion(Util::parseAppVersion());
 
     MainWindow mainWindow;
+    app.setStyleSheet(Theme::styleSheet());
     mainWindow.show();
 
     QObject::connect(&si, &SingleInstance::newInstanceCreated, [&mainWindow]() {

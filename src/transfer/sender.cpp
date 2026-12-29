@@ -142,8 +142,11 @@ void Sender::sendData()
     }
 
     qint64 bytesRead = mFile->read(mFileBuff.data(), mFileBuffSize);
-    if (bytesRead == -1) {
+    if (bytesRead <= 0) {
         emit mInfo->errorOcurred(tr("Error while reading file."));
+        mInfo->setState(TransferState::Disconnected);
+        if (mSocket)
+            mSocket->disconnectFromHost();
         return;
     }
 
@@ -151,9 +154,11 @@ void Sender::sendData()
     if (mBytesRemaining < 0)
         mBytesRemaining = 0;
 
-    mInfo->setProgress( (int) ((mFileSize-mBytesRemaining) * 100 / mFileSize) );
+    if (mFileSize > 0)
+        mInfo->setProgress( (int) ((mFileSize-mBytesRemaining) * 100 / mFileSize) );
 
-    writePacket(mFileBuffSize, PacketType::Data, mFileBuff);
+    writePacket(static_cast<qint32>(bytesRead), PacketType::Data,
+                mFileBuff.left(static_cast<int>(bytesRead)));
 
     if (!mBytesRemaining) {
         finish();

@@ -51,6 +51,10 @@ static QString buildStyleSheet(bool dark)
         c["@TOOLTIP_BG@"]    = "#1F2933";
         c["@TOOLTIP_TEXT@"]  = "#F3F5F7";
         c["@SCROLL@"]        = "#C4CDD6";
+        c["@SUCCESS@"]       = "#15803D";
+        c["@SUCCESS_BG@"]    = "#E7F6EC";
+        c["@ERROR@"]         = "#B91C1C";
+        c["@ERROR_BG@"]      = "#FDECEC";
     } else {
         c["@WIN@"]           = "#14171C";
         c["@BASE@"]          = "#1D2129";
@@ -70,11 +74,27 @@ static QString buildStyleSheet(bool dark)
         c["@TOOLTIP_BG@"]    = "#0E1116";
         c["@TOOLTIP_TEXT@"]  = "#E6E9EE";
         c["@SCROLL@"]        = "#3A4351";
+        c["@SUCCESS@"]       = "#4ADE80";
+        c["@SUCCESS_BG@"]    = "#17351F";
+        c["@ERROR@"]         = "#F87171";
+        c["@ERROR_BG@"]      = "#3B1D1D";
     }
 
     QString qss = R"QSS(
 QMainWindow, QDialog {
     background-color: @WIN@;
+}
+
+QFrame#appHeader {
+    background-color: @BASE@;
+    border: 1px solid @BORDER@;
+    border-radius: 12px;
+}
+
+QWidget[card="true"] {
+    background-color: @BASE@;
+    border: 1px solid @BORDER@;
+    border-radius: 12px;
 }
 
 QWidget {
@@ -111,6 +131,46 @@ QToolButton:hover {
 QToolButton:pressed, QToolButton:checked {
     background-color: @SELECTED@;
     color: @ACCENT@;
+}
+
+QToolButton[primary="true"] {
+    background-color: @ACCENT@;
+    color: @ACCENT_TEXT@;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 16px;
+    font-weight: bold;
+}
+
+QToolButton[primary="true"]:hover,
+QToolButton[primary="true"]:pressed {
+    background-color: @ACCENT_HOVER@;
+    color: @ACCENT_TEXT@;
+}
+
+QToolButton[secondary="true"] {
+    background-color: @BASE@;
+    color: @ACCENT@;
+    border: 1px solid @ACCENT@;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-weight: bold;
+}
+
+QToolButton[secondary="true"]:hover {
+    background-color: @HOVER@;
+}
+
+QToolButton[headerAction="true"] {
+    background-color: transparent;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    padding: 7px 10px;
+}
+
+QToolButton[headerAction="true"]:hover {
+    background-color: @HOVER@;
+    border-color: @ACCENT@;
 }
 
 QPushButton {
@@ -325,6 +385,47 @@ QLabel[dim="true"] {
     color: @TEXT_DIM@;
 }
 
+QLabel[appTitle="true"] {
+    font-size: 20px;
+    font-weight: bold;
+    color: @TEXT@;
+}
+
+QLabel[appSubtitle="true"] {
+    font-size: 12px;
+    color: @TEXT_DIM@;
+}
+
+QLabel[sectionCount="true"] {
+    font-size: 11px;
+    color: @TEXT_DIM@;
+    background-color: @ALT@;
+    border-radius: 8px;
+    padding: 4px 8px;
+}
+
+QLabel[emptyState="true"] {
+    font-size: 13px;
+    color: @TEXT_DIM@;
+    padding: 20px;
+}
+
+QLabel[status="ready"] {
+    color: @SUCCESS@;
+    background-color: @SUCCESS_BG@;
+    border-radius: 10px;
+    padding: 5px 10px;
+    font-weight: bold;
+}
+
+QLabel[status="error"] {
+    color: @ERROR@;
+    background-color: @ERROR_BG@;
+    border-radius: 10px;
+    padding: 5px 10px;
+    font-weight: bold;
+}
+
 QCheckBox, QRadioButton {
     background-color: transparent;
     color: @TEXT@;
@@ -436,7 +537,12 @@ QTabBar::tab:selected {
     return qss;
 }
 
+QString Theme::styleSheet(bool dark)
+{
+    return buildStyleSheet(dark);
+}
+
 QString Theme::styleSheet()
 {
-    return buildStyleSheet(isDark());
+    return styleSheet(isDark());
 }

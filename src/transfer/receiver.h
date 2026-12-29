@@ -43,6 +43,7 @@ private:
     void processDataPacket(QByteArray& data) override;
     void processFinishPacket(QByteArray& data) override;
     void processCancelPacket(QByteArray& data) override;
+    void failTransfer(const QString& error, bool removeFile = true);
 
     Device mSenderDev;
 

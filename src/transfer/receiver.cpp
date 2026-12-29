@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QDir>
+#include <QFileInfo>
 
 #include "util.h"
 #include "receiver.h"
@@ -47,6 +48,37 @@ bool isSafeFolderName(const QString& folderName)
         return false;
     for (const QString& component : components) {
         if (component == "." || component == ".." || component.contains(':'))
+            return false;
+    }
+    return true;
+}
+
+bool isWithinDirectory(const QString& directory, const QString& path)
+{
+    const QString cleanDirectory = QDir::cleanPath(directory);
+    const QString cleanPath = QDir::cleanPath(path);
+    const QString prefix = cleanDirectory.endsWith(QDir::separator()) ?
+                cleanDirectory : cleanDirectory + QDir::separator();
+    return cleanPath == cleanDirectory || cleanPath.startsWith(prefix);
+}
+
+bool hasSafePathComponents(const QString& rootPath, const QString& relativePath)
+{
+    QString normalized = relativePath;
+    normalized.replace('\\', '/');
+    if (normalized.isEmpty() || normalized.startsWith('/') || QDir::isAbsolutePath(normalized))
+        return false;
+    const QStringList components = normalized.split('/', Qt::SkipEmptyParts);
+    QString currentPath = rootPath;
+    for (int i = 0; i < components.size(); ++i) {
+        const QString& component = components.at(i);
+        if (component == "." || component == ".." || component.contains(':'))
+            return false;
+        currentPath = QDir(currentPath).filePath(component);
+        const QFileInfo info(currentPath);
+        if (info.isSymLink())
+            return false;
+        if (info.exists() && i + 1 < components.size() && !info.isDir())
             return false;
     }
     return true;
@@ -103,62 +135,101 @@ void Receiver::onDisconnected()
     emit mInfo->errorOcurred(tr("Sender disconnected"));
 }
 
+void Receiver::failTransfer(const QString& error, bool removeFile)
+{
+    if (mFile) {
+        mFile->close();
+        if (removeFile)
+            mFile->remove();
+    }
+    mInfo->setState(TransferState::Disconnected);
+    emit mInfo->errorOcurred(error);
+    clearReadBuffer();
+    if (mSocket)
+        mSocket->disconnectFromHost();
+}
+
 void Receiver::processHeaderPacket(QByteArray& data)
 {
     QJsonObject obj = QJsonDocument::fromJson(data).object();
-    mFileSize = obj.value("size").toVariant().value<qint64>();
-    mInfo->setDataSize(mFileSize);
-
+    const qint64 fileSize = obj.value("size").toVariant().value<qint64>();
     QString fileName = obj.value("name").toString();
     QString folderName = obj.value("folder").toString();
-    if (!isSafeFileName(fileName) || !isSafeFolderName(folderName)) {
-        mInfo->setState(TransferState::Disconnected);
-        emit mInfo->errorOcurred(tr("Invalid file path"));
-        clearReadBuffer();
-        mSocket->disconnectFromHost();
+    if (fileSize < 0 || !isSafeFileName(fileName) || !isSafeFolderName(folderName)) {
+        failTransfer(tr("Invalid file path"));
         return;
     }
 
-    QString dstFolderPath = Settings::instance()->getDownloadDir();
-    if (!folderName.isEmpty())
-        dstFolderPath = dstFolderPath + QDir::separator() + folderName;
+    mFileSize = fileSize;
+    mInfo->setDataSize(mFileSize);
+    folderName.replace('\\', '/');
 
-    /*
-     * Jika folder didalam Download Dir tidak ada maka buat folder tsb.
-     */
-    QDir dir(dstFolderPath);
-    if (!dir.exists()) {
-        dir.mkpath(dstFolderPath);
+    const QString rootPath = QDir(Settings::instance()->getDownloadDir()).canonicalPath();
+    const QString relativePath = folderName.isEmpty() ? fileName : folderName + "/" + fileName;
+    if (rootPath.isEmpty() || !hasSafePathComponents(rootPath, relativePath)) {
+        failTransfer(tr("Invalid file path"));
+        return;
     }
 
-    QString dstFilePath = dstFolderPath + QDir::separator() + fileName;
-    /*
-     * Jika opsi overwrite tdk dicentang maka rename file agar tdk tertindih
-     */
-    if (!Settings::instance()->getReplaceExistingFile()) {
+    const QString dstFolderPath = folderName.isEmpty() ? rootPath : QDir(rootPath).filePath(folderName);
+    if (!QDir().mkpath(dstFolderPath)) {
+        failTransfer(tr("Failed to create download folder"));
+        return;
+    }
+
+    const QString canonicalFolderPath = QDir(dstFolderPath).canonicalPath();
+    if (canonicalFolderPath.isEmpty() || !isWithinDirectory(rootPath, canonicalFolderPath) ||
+        !hasSafePathComponents(rootPath, relativePath)) {
+        failTransfer(tr("Invalid file path"));
+        return;
+    }
+
+    QString dstFilePath = QDir(dstFolderPath).filePath(fileName);
+    if (!Settings::instance()->getReplaceExistingFile())
         dstFilePath = Util::getUniqueFileName(fileName, dstFolderPath);
+
+    const QString relativeDstPath = QDir(rootPath).relativeFilePath(dstFilePath);
+    const QString canonicalParentPath = QDir(QFileInfo(dstFilePath).absolutePath()).canonicalPath();
+    if (QFileInfo(dstFilePath).isSymLink() || canonicalParentPath.isEmpty() ||
+        !isWithinDirectory(rootPath, canonicalParentPath) ||
+        !hasSafePathComponents(rootPath, relativeDstPath)) {
+        failTransfer(tr("Invalid file path"));
+        return;
     }
 
     mInfo->setFilePath(dstFilePath);
     mFile = new QFile(dstFilePath, this);
-    if (mFile->open(QIODevice::WriteOnly)) {
-        mInfo->setState(TransferState::Transfering);
-        emit mInfo->fileOpened();
+    if (!mFile->open(QIODevice::WriteOnly)) {
+        failTransfer(tr("Failed to write ") + dstFilePath, false);
+        return;
     }
-    else {
-        emit mInfo->errorOcurred(tr("Failed to write ") + dstFilePath);
-    }
+
+    mInfo->setState(TransferState::Transfering);
+    emit mInfo->fileOpened();
 }
 
 void Receiver::processDataPacket(QByteArray& data)
 {
-    if (mFile && mBytesRead + data.size() <= mFileSize) {
-        mFile->write(data);
-        mBytesRead += data.size();
+    const TransferState state = mInfo->getState();
+    if ((state != TransferState::Transfering && state != TransferState::Paused) ||
+        !mFile || !mFile->isOpen() || mBytesRead + data.size() > mFileSize)
+        return;
 
-        if (mFileSize > 0)
-            mInfo->setProgress( (int)(mBytesRead * 100 / mFileSize) );
+    qint64 totalWritten = 0;
+    while (totalWritten < data.size()) {
+        const qint64 written = mFile->write(data.constData() + totalWritten,
+                                            data.size() - totalWritten);
+        if (written <= 0) {
+            mBytesRead += totalWritten;
+            failTransfer(tr("Failed to write file"));
+            return;
+        }
+        totalWritten += written;
     }
+
+    mBytesRead += totalWritten;
+    if (mFileSize > 0)
+        mInfo->setProgress( (int)(mBytesRead * 100 / mFileSize) );
 }
 
 void Receiver::processFinishPacket(QByteArray& data)
@@ -171,20 +242,22 @@ void Receiver::processFinishPacket(QByteArray& data)
         return;
 
     if (!mFile || !mFile->isOpen() || mBytesRead != mFileSize) {
-        if (mFile) {
-            mFile->close();
-            mFile->remove();
-        }
-        mInfo->setState(TransferState::Disconnected);
-        emit mInfo->errorOcurred(tr("Incomplete transfer"));
-        clearReadBuffer();
-        mSocket->disconnectFromHost();
+        failTransfer(tr("Incomplete transfer"));
+        return;
+    }
+
+    if (!mFile->flush()) {
+        failTransfer(tr("Failed to write file"));
+        return;
+    }
+    mFile->close();
+    if (mFile->error() != QFile::NoError) {
+        failTransfer(tr("Failed to write file"));
         return;
     }
 
     mInfo->setProgress(100);
     mInfo->setState(TransferState::Finish);
-    mFile->close();
     mSocket->disconnectFromHost();
     emit mInfo->done();
 }
