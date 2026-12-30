@@ -2,12 +2,6 @@
     <img src="src/img/icon.png" alt="LAN Share Icon"/>
 </p>
 
-<p align="center">
-    <a href="https://travis-ci.org/abdularis/LAN-Share">
-        <img src="https://travis-ci.org/abdularis/LAN-Share.svg?branch=master" alt="Build Status"/>
-    </a>
-</p>
-
 # LAN Share
 
 LAN Share is a cross-platform application for transferring files over a local area network. Built with the Qt GUI framework, it enables seamless transfer of files or folders, large or small, without additional configuration.
