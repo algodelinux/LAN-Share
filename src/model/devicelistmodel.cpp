@@ -34,24 +34,28 @@ DeviceListModel::DeviceListModel(DeviceBroadcaster* deviceBC, QObject* parent)
 
 void DeviceListModel::onBCReceived(const Device &fromDevice)
 {
-    QString id = fromDevice.getId();
-    if (id == Settings::instance()->getMyDevice().getId()) {
+    const QString id = fromDevice.getId();
+    if (!fromDevice.isValid() || id == Settings::instance()->getMyDevice().getId())
         return;
-    }
 
-    bool found = false;
-    for(const Device& dev : mDevices) {
-        if (dev.getId() == id) {
-            found = true;
-            break;
+    for (int i = 0; i < mDevices.size(); ++i) {
+        const Device& current = mDevices.at(i);
+        if (current.getId() == id) {
+            if (current.getName() != fromDevice.getName() ||
+                current.getOSName() != fromDevice.getOSName() ||
+                current.getAddress() != fromDevice.getAddress()) {
+                mDevices[i] = fromDevice;
+                const QModelIndex deviceIndex = index(i, 0);
+                emit dataChanged(deviceIndex, deviceIndex,
+                                 {Qt::DisplayRole, Qt::ToolTipRole, Qt::DecorationRole});
+            }
+            return;
         }
     }
 
-    if (!found) {
-        beginInsertRows(QModelIndex(), mDevices.size(), mDevices.size());
-        mDevices.push_back(fromDevice);
-        endInsertRows();
-    }
+    beginInsertRows(QModelIndex(), mDevices.size(), mDevices.size());
+    mDevices.push_back(fromDevice);
+    endInsertRows();
 }
 
 QVector<Device> DeviceListModel::getDevices() const
@@ -69,16 +73,16 @@ void DeviceListModel::setDevices(const QVector<Device> &devices)
 
 QVariant DeviceListModel::data(const QModelIndex &index, int role) const
 {
-    if (index.isValid()) {
+    if (index.isValid() && index.row() >= 0 && index.row() < mDevices.size() && index.column() == 0) {
         Device dev = mDevices[index.row()];
         switch (role) {
         case Qt::DisplayRole : {
             return dev.getName() + "  (" + dev.getOSName() + ")";
         }
         case Qt::ToolTipRole : {
-            QString str = dev.getId() + "<br>" +
-                          dev.getName() + " (" + dev.getOSName() + ")<br>" +
-                          dev.getAddress().toString();
+            QString str = dev.getId().toHtmlEscaped() + "<br>" +
+                          dev.getName().toHtmlEscaped() + " (" + dev.getOSName().toHtmlEscaped() + ")<br>" +
+                          dev.getAddress().toString().toHtmlEscaped();
             return str;
         }
         case Qt::DecorationRole : {
@@ -100,8 +104,7 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
 
 int DeviceListModel::rowCount(const QModelIndex &parent) const
 {
-    Q_UNUSED(parent);
-    return mDevices.size();
+    return parent.isValid() ? 0 : mDevices.size();
 }
 
 void DeviceListModel::refresh()
@@ -109,6 +112,8 @@ void DeviceListModel::refresh()
     beginResetModel();
     mDevices.clear();
     endResetModel();
+    if (mDBC)
+        mDBC->sendBroadcast();
 }
 
 Device DeviceListModel::device(int index) const

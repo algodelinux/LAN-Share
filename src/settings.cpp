@@ -27,15 +27,17 @@
 
 #define DefaultBroadcastPort        56780
 #define DefaultTransferPort         17116
-#define DefaultBroadcastInterval    5000    // 5 secs
-#define DefaultFileBufferSize       98304   // 96 KB
-#define MaxFileBufferSize           1024*1024 // 1 MB
+#define DefaultBroadcastInterval    5000
+#define MinBroadcastInterval        1000
+#define MaxBroadcastInterval        20000
+#define DefaultFileBufferSize       98304
+#define MinFileBufferSize           (8 * 1024)
+#define MaxFileBufferSize           (1024 * 1024)
 
 Settings* Settings::obj = nullptr;
 Settings::Settings()
 {
     mThisDevice = Device();
-    mThisDevice.setId(QUuid::createUuid().toString());
     mThisDevice.setAddress(QHostAddress::LocalHost);
     mThisDevice.setOSName(OS_NAME);
 
@@ -63,7 +65,8 @@ void Settings::setBroadcastPort(quint16 port)
 
 void Settings::setBroadcastInterval(quint16 interval)
 {
-    mBCInterval = interval;
+    if (interval >= MinBroadcastInterval && interval <= MaxBroadcastInterval)
+        mBCInterval = interval;
 }
 
 void Settings::setTransferPort(quint16 port)
@@ -74,7 +77,7 @@ void Settings::setTransferPort(quint16 port)
 
 void Settings::setFileBufferSize(qint32 size)
 {
-    if (size > 0 && size < MaxFileBufferSize)
+    if (size >= MinFileBufferSize && size <= MaxFileBufferSize)
         mFileBuffSize = size;
 }
 
@@ -92,34 +95,64 @@ void Settings::setReplaceExistingFile(bool replace)
 void Settings::loadSettings()
 {
     QSettings settings(SETTINGS_FILE);
-    mThisDevice.setName(settings.value("DeviceName", QHostInfo::localHostName()).toString());
-    mBCPort = settings.value("BroadcastPort", DefaultBroadcastPort).value<quint16>();
-    mTransferPort = settings.value("TransferPort", DefaultTransferPort).value<quint16>();
-    mFileBuffSize = settings.value("FileBufferSize", DefaultFileBufferSize).value<quint32>();
-    mDownloadDir = settings.value("DownloadDir", getDefaultDownloadPath()).toString();
 
-    if (!QDir(mDownloadDir).exists()) {
-        QDir dir;
-        dir.mkpath(mDownloadDir);
+    QString deviceId = settings.value("DeviceId").toString();
+    if (deviceId.isEmpty()) {
+        deviceId = QUuid::createUuid().toString();
+        settings.setValue("DeviceId", deviceId);
     }
+    mThisDevice.setId(deviceId);
+    mThisDevice.setName(settings.value("DeviceName", QHostInfo::localHostName()).toString());
 
-    mBCInterval = settings.value("BroadcastInterval", DefaultBroadcastInterval).value<quint16>();
+    const auto readPort = [&settings](const char* key, quint16 defaultValue) {
+        bool ok = false;
+        const qulonglong value = settings.value(key, defaultValue).toULongLong(&ok);
+        return ok && value > 0 && value <= 65535 ?
+                    static_cast<quint16>(value) : defaultValue;
+    };
+    mBCPort = readPort("BroadcastPort", DefaultBroadcastPort);
+    mTransferPort = readPort("TransferPort", DefaultTransferPort);
+
+    bool bufferOk = false;
+    const qlonglong bufferSize = settings.value("FileBufferSize", DefaultFileBufferSize).toLongLong(&bufferOk);
+    mFileBuffSize = bufferOk && bufferSize >= MinFileBufferSize && bufferSize <= MaxFileBufferSize ?
+                static_cast<qint32>(bufferSize) : DefaultFileBufferSize;
+
+    bool intervalOk = false;
+    const uint interval = settings.value("BroadcastInterval", DefaultBroadcastInterval).toUInt(&intervalOk);
+    mBCInterval = intervalOk && interval >= MinBroadcastInterval && interval <= MaxBroadcastInterval ?
+                static_cast<quint16>(interval) : DefaultBroadcastInterval;
+
+    QString downloadDir = settings.value("DownloadDir", getDefaultDownloadPath()).toString();
+    if (downloadDir.isEmpty())
+        downloadDir = getDefaultDownloadPath();
+    if (!QDir().mkpath(downloadDir) && !QDir(downloadDir).exists()) {
+        downloadDir = getDefaultDownloadPath();
+        QDir().mkpath(downloadDir);
+    }
+    mDownloadDir = downloadDir;
     mReplaceExistingFile = settings.value("ReplaceExistingFile", false).toBool();
 }
 
 QString Settings::getDefaultDownloadPath()
 {
 #if defined (Q_OS_WIN)
-    return
-        QStandardPaths::locate(QStandardPaths::DownloadLocation, QString(), QStandardPaths::LocateDirectory) + "LANShareDownloads";
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))
+            .filePath("LANShareDownloads");
 #else
     return QDir::homePath() + QDir::separator() + "LANShareDownloads";
 #endif
 }
 
+void Settings::reload()
+{
+    loadSettings();
+}
+
 void Settings::saveSettings()
 {
     QSettings settings(SETTINGS_FILE);
+    settings.setValue("DeviceId", mThisDevice.getId());
     settings.setValue("DeviceName", mThisDevice.getName());
     settings.setValue("BroadcastPort", mBCPort);
     settings.setValue("TransferPort", mTransferPort);
@@ -137,6 +170,8 @@ void Settings::reset()
     mBCInterval = DefaultBroadcastInterval;
     mFileBuffSize = DefaultFileBufferSize;
     mDownloadDir = getDefaultDownloadPath();
+    QDir().mkpath(mDownloadDir);
+    mReplaceExistingFile = false;
 }
 
 quint16 Settings::getBroadcastPort() const

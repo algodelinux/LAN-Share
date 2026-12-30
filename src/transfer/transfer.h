@@ -74,12 +74,7 @@ private Q_SLOTS:
     void onReadyRead();
 
 private:
-
-    //
     QByteArray mBuff;
-    qint32 mPacketSize;
-
-    int mHeaderSize;
 };
 
 #endif // TRANSFER_H

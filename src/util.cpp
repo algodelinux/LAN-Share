@@ -47,11 +47,11 @@ QVector< QPair<QString, QString> >
 {
     QVector< QPair<QString, QString> > pairs;
 
-    QFileInfoList fiList = startingDir.entryInfoList(QDir::NoDotAndDotDot | QDir::Files);
+    QFileInfoList fiList = startingDir.entryInfoList(QDir::NoDotAndDotDot | QDir::Files | QDir::NoSymLinks);
     for (const auto& fi : fiList)
         pairs.push_back( QPair<QString, QString>(innerDirName, fi.filePath()) );
 
-    fiList = startingDir.entryInfoList(QDir::NoDotAndDotDot | QDir::Dirs);
+    fiList = startingDir.entryInfoList(QDir::NoDotAndDotDot | QDir::Dirs | QDir::NoSymLinks);
     for (const auto& fi : fiList) {
         QString newInnerDirName;
         if (innerDirName.isEmpty())

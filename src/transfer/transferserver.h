@@ -43,7 +43,6 @@ private Q_SLOTS:
 private:
     DeviceListModel* mDevList;
     QTcpServer* mServer;
-    QVector<Receiver*> mReceivers;
 };
 
 #endif // TRANSFERSERVER_H
