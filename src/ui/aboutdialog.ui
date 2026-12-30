@@ -158,9 +158,12 @@
     </widget>
    </item>
    <item>
-    <widget class="QTextEdit" name="textEdit">
+    <widget class="QTextBrowser" name="textEdit">
      <property name="styleSheet">
       <string notr="true">font: 8pt &quot;Sans&quot;;</string>
+     </property>
+     <property name="openExternalLinks">
+      <bool>true</bool>
      </property>
      <property name="readOnly">
       <bool>true</bool>
