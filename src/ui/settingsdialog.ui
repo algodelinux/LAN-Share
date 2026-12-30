@@ -6,21 +6,18 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>450</width>
-    <height>470</height>
+    <width>560</width>
+    <height>520</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>450</width>
-    <height>470</height>
+    <width>520</width>
+    <height>500</height>
    </size>
   </property>
-  <property name="maximumSize">
-   <size>
-    <width>450</width>
-    <height>470</height>
-   </size>
+  <property name="sizeGripEnabled">
+   <bool>true</bool>
   </property>
   <property name="windowTitle">
    <string>Settings</string>
@@ -109,7 +106,7 @@
                <widget class="QLineEdit" name="deviceNameLineEdit">
                 <property name="minimumSize">
                  <size>
-                  <width>230</width>
+                  <width>0</width>
                   <height>0</height>
                  </size>
                 </property>

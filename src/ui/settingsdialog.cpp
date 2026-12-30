@@ -29,10 +29,12 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
     ui(new Ui::SettingsDialog)
 {
     ui->setupUi(this);
+    ui->gridLayout->setColumnStretch(1, 1);
     ui->pushButton->setObjectName("primaryButton");
     ui->pushButton->style()->unpolish(ui->pushButton);
     ui->pushButton->style()->polish(ui->pushButton);
     assign();
+    setMinimumSize(minimumSize().expandedTo(layout()->minimumSize()));
 }
 
 SettingsDialog::~SettingsDialog()
