@@ -4,7 +4,7 @@
 
 # LAN Share
 
-**Source version: 1.3.1**
+**Source version: 1.3.2**
 
 LAN Share is a cross-platform application for transferring files and folders over a local area network (LAN). It is built with Qt and C++ and does not require additional configuration on each device.
 
