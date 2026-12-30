@@ -72,6 +72,7 @@ public:
     void setReplaceExistingFile(bool replace);
 
     void saveSettings();
+    void reload();
     void reset();
 
 private:

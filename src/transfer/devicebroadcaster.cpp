@@ -72,13 +72,11 @@ void DeviceBroadcaster::processBroadcast()
 
         QJsonObject obj = QJsonDocument::fromJson(data).object();
         if (obj.keys().length() == 4) {
-            if (obj.value("port").toVariant().value<quint16>() ==
-                    Settings::instance()->getBroadcastPort()) {
-
-                Device device{obj.value("id").toString(), obj.value("name").toString(),
-                              obj.value("os").toString(), sender};
+            Device device{obj.value("id").toString(), obj.value("name").toString(),
+                          obj.value("os").toString(), sender};
+            if (device.isValid() && obj.value("port").toVariant().value<quint16>() ==
+                    Settings::instance()->getBroadcastPort())
                 emit broadcastReceived(device);
-            }
         }
     }
 }

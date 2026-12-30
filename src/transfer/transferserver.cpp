@@ -34,11 +34,12 @@ bool TransferServer::listen(const QHostAddress &addr)
 
 void TransferServer::onNewConnection()
 {
-    QTcpSocket* socket = mServer->nextPendingConnection();
-    if (socket) {
+    while (mServer->hasPendingConnections()) {
+        QTcpSocket* socket = mServer->nextPendingConnection();
+        if (!socket)
+            continue;
         Device dev = mDevList->device(socket->peerAddress());
         Receiver* rec = new Receiver(dev, socket);
-        mReceivers.push_back(rec);
         emit newReceiverAdded(rec);
     }
 }

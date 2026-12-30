@@ -34,14 +34,12 @@ TransferTableModel::~TransferTableModel()
 
 int TransferTableModel::rowCount(const QModelIndex &parent) const
 {
-    Q_UNUSED(parent);
-    return mTransfers.size();
+    return parent.isValid() ? 0 : mTransfers.size();
 }
 
 int TransferTableModel::columnCount(const QModelIndex &parent) const
 {
-    Q_UNUSED(parent);
-    return (int) Column::Count;
+    return parent.isValid() ? 0 : (int) Column::Count;
 }
 
 QVariant TransferTableModel::data(const QModelIndex &index, int role) const
@@ -122,6 +120,14 @@ void TransferTableModel::insertTransfer(Transfer *t)
             return;
         QModelIndex stateIdx = index(idx, (int) Column::State);
         emit dataChanged(stateIdx, stateIdx);
+    });
+
+    connect(info, &TransferInfo::progressChanged, this, [this, info](int) {
+        const int idx = mTransfers.indexOf(info->getOwner());
+        if (idx < 0)
+            return;
+        const QModelIndex progressIdx = index(idx, (int) Column::Progress);
+        emit dataChanged(progressIdx, progressIdx);
     });
 }
 

@@ -44,6 +44,9 @@ Sender::Sender(const Device& receiver, const QString& folderName, const QString&
 
 bool Sender::start()
 {
+    if (mFile || mSocket)
+        return false;
+
     mInfo->setFilePath(mFilePath);
     mFile = new QFile(mFilePath, this);
     bool ok = mFile->open(QIODevice::ReadOnly);
@@ -63,6 +66,7 @@ bool Sender::start()
         connect(mSocket, &QTcpSocket::bytesWritten, this, &Sender::onBytesWritten);
         connect(mSocket, &QTcpSocket::connected, this, &Sender::onConnected);
         connect(mSocket, &QTcpSocket::disconnected, this, &Sender::onDisconnected);
+        connect(mSocket, &QTcpSocket::errorOccurred, this, &Sender::onSocketError);
     }
 
     return ok && mSocket;
@@ -73,7 +77,12 @@ void Sender::resume()
     if (mInfo->canResume()) {
         mInfo->setState(mInfo->getLastState());
         mPaused = false;
-        sendData();
+        if (mSocket && mSocket->state() == QAbstractSocket::ConnectedState) {
+            if (mIsHeaderSent)
+                sendData();
+            else
+                onConnected();
+        }
     }
 }
 
@@ -88,15 +97,31 @@ void Sender::pause()
 void Sender::cancel()
 {
     if (mInfo->canCancel()) {
-        writePacket(0, PacketType::Cancel, QByteArray());
+        mCancelled = true;
+        if (mFile)
+            mFile->close();
+        if (mSocket && mSocket->state() == QAbstractSocket::ConnectedState)
+            writePacket(0, PacketType::Cancel, QByteArray());
         mInfo->setState(TransferState::Cancelled);
         mInfo->setProgress(0);
-        mCancelled = true;
+        if (mSocket) {
+            if (mSocket->state() == QAbstractSocket::ConnectingState)
+                mSocket->abort();
+            else
+                mSocket->disconnectFromHost();
+        }
     }
 }
 
 void Sender::onConnected()
 {
+    if (mCancelled) {
+        mSocket->abort();
+        return;
+    }
+    if (mPaused)
+        return;
+
     mInfo->setState(TransferState::Transfering);
     sendHeader();
     if (mBytesRemaining <= 0)
@@ -105,35 +130,56 @@ void Sender::onConnected()
 
 void Sender::onDisconnected()
 {
-    TransferState state = mInfo->getState();
-    if (state == TransferState::Finish || state == TransferState::Cancelled)
+    const TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled ||
+        state == TransferState::Disconnected)
         return;
+    if (mFile)
+        mFile->close();
     mInfo->setState(TransferState::Disconnected);
     emit mInfo->errorOcurred(tr("Receiver disconnected"));
+}
+
+void Sender::onSocketError(QAbstractSocket::SocketError error)
+{
+    Q_UNUSED(error);
+
+    const TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled ||
+        state == TransferState::Disconnected)
+        return;
+    if (mFile)
+        mFile->close();
+    mInfo->setState(TransferState::Disconnected);
+    emit mInfo->errorOcurred(mSocket->errorString());
 }
 
 void Sender::onBytesWritten(qint64 bytes)
 {
     Q_UNUSED(bytes);
 
-    if (!mSocket->bytesToWrite()) {
+    const TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled ||
+        state == TransferState::Disconnected)
+        return;
+    if (mSocket && !mSocket->bytesToWrite())
         sendData();
-    }
 }
 
 void Sender::finish()
 {
     mFile->close();
+    writePacket(0, PacketType::Finish, QByteArray());
     mInfo->setProgress(100);
     mInfo->setState(TransferState::Finish);
     emit mInfo->done();
-
-    writePacket(0, PacketType::Finish, QByteArray());
 }
 
 void Sender::sendData()
 {
-    if (!mBytesRemaining || mCancelled || mPausedByReceiver || mPaused)
+    if (!mBytesRemaining || mCancelled || mPausedByReceiver || mPaused || !mFile ||
+        !mFile->isOpen() || !mSocket || mSocket->state() != QAbstractSocket::ConnectedState ||
+        mSocket->bytesToWrite() > 0)
         return;
 
     if (mBytesRemaining < mFileBuffSize) {
@@ -185,10 +231,13 @@ void Sender::processCancelPacket(QByteArray& data)
 {
     Q_UNUSED(data);
 
+    mCancelled = true;
+    if (mFile)
+        mFile->close();
+    clearReadBuffer();
     mInfo->setState(TransferState::Cancelled);
     mInfo->setProgress(0);
     mSocket->disconnectFromHost();
-    mCancelled = true;
 }
 
 void Sender::processPausePacket(QByteArray& data)

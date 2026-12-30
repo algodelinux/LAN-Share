@@ -18,13 +18,36 @@
 
 #include "transfer.h"
 
+namespace {
+constexpr int PacketHeaderSize = sizeof(qint32) + sizeof(PacketType);
+constexpr qint32 MaxPacketDataSize = 1024 * 1024;
+
+bool isFinalState(TransferState state)
+{
+    return state == TransferState::Finish || state == TransferState::Cancelled ||
+           state == TransferState::Disconnected;
+}
+
+bool isValidPacketType(PacketType type)
+{
+    switch (type) {
+    case PacketType::Header:
+    case PacketType::Data:
+    case PacketType::Finish:
+    case PacketType::Cancel:
+    case PacketType::Pause:
+    case PacketType::Resume:
+        return true;
+    }
+    return false;
+}
+}
+
 Transfer::Transfer(QTcpSocket* socket, QObject* parent)
-    : QObject(parent), mFile(nullptr), mSocket(nullptr),
-      mPacketSize(-1)
+    : QObject(parent), mFile(nullptr), mSocket(nullptr)
 {
     mInfo = new TransferInfo(this, this);
     setSocket(socket);
-    mHeaderSize = sizeof(PacketType) + sizeof(mPacketSize);
 }
 
 void Transfer::resume()
@@ -44,36 +67,40 @@ void Transfer::cancel()
 
 void Transfer::onReadyRead()
 {
-    /*
-     * Abaikan data yg diterima jika state transfer 'Cancelled' (Dibatalkan)
-     */
-    if (mInfo->getState() == TransferState::Cancelled)
+    if (!mSocket)
         return;
+    if (isFinalState(mInfo->getState())) {
+        clearReadBuffer();
+        return;
+    }
 
     mBuff.append(mSocket->readAll());
-
-    /*
-     * Jika ukuran buffer sudah >= ukuran header, maka pda buffer tsb
-     * terdapat data header yg dpt kita extrak
-     * dt header --> packet size (4 bytes) & packet type (1 byte)
-     */
-    while (mBuff.size() >= mHeaderSize) {
-        if (mPacketSize < 0) {
-            memcpy(&mPacketSize, mBuff.constData(), sizeof(mPacketSize));
-            mBuff.remove(0, sizeof(mPacketSize));
+    while (mBuff.size() >= PacketHeaderSize) {
+        qint32 packetSize = 0;
+        memcpy(&packetSize, mBuff.constData(), sizeof(packetSize));
+        if (packetSize < 0 || packetSize > MaxPacketDataSize) {
+            clearReadBuffer();
+            mSocket->disconnectFromHost();
+            return;
         }
 
-        if (mBuff.size() > mPacketSize) {
-            PacketType type = static_cast<PacketType>(mBuff.at(0));
-            QByteArray data = mBuff.mid(1, mPacketSize);
-
-            processPacket(data, type);
-            mBuff.remove(0, mPacketSize + 1);
-
-            mPacketSize = -1;
-        }
-        else {
+        const qint32 totalPacketSize = PacketHeaderSize + packetSize;
+        if (mBuff.size() < totalPacketSize)
             break;
+
+        const PacketType type = static_cast<PacketType>(mBuff.at(sizeof(packetSize)));
+        if (!isValidPacketType(type)) {
+            clearReadBuffer();
+            mSocket->disconnectFromHost();
+            return;
+        }
+
+        QByteArray data = mBuff.mid(PacketHeaderSize, packetSize);
+        mBuff.remove(0, totalPacketSize);
+        processPacket(data, type);
+        if (isFinalState(mInfo->getState())) {
+            clearReadBuffer();
+            return;
         }
     }
 }
@@ -133,7 +160,6 @@ void Transfer::processResumePacket(QByteArray& data)
 void Transfer::clearReadBuffer()
 {
     mBuff.clear();
-    mPacketSize = -1;
 }
 
 void Transfer::setSocket(QTcpSocket *socket)

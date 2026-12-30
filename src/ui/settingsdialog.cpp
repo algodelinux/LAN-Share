@@ -44,6 +44,7 @@ SettingsDialog::~SettingsDialog()
 
 void SettingsDialog::onCancelClicked()
 {
+    Settings::instance()->reload();
     reject();
 }
 
@@ -58,7 +59,6 @@ void SettingsDialog::onSaveClicked()
     set->setBroadcastPort(ui->bcPortSpinBox->value());
     set->setTransferPort(ui->transferPortSpinBox->value());
     set->setFileBufferSize(ui->buffSizeSpinBox->value() * 1024);
-    set->setDeviceName(ui->deviceNameLineEdit->text());
     set->setDownloadDir(ui->downDirlineEdit->text());
     set->setBroadcastInterval(ui->bcIntervalSpinBox->value());
     set->setReplaceExistingFile(ui->overwriteCheckBox->isChecked());

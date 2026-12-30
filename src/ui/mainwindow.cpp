@@ -64,8 +64,6 @@ MainWindow::MainWindow(QWidget *parent) :
     mReceiverModel = new TransferTableModel(this);
     mDeviceModel = new DeviceListModel(mBroadcaster, this);
     mTransServer = new TransferServer(mDeviceModel, this);
-    const bool listening = mTransServer->listen();
-    setupHeader(listening);
 
 //    mSenderModel->setHeaderData((int) TransferTableModel::Column::Peer, Qt::Horizontal, tr("Receiver"));
 //    mReceiverModel->setHeaderData((int) TransferTableModel::Column::Peer, Qt::Horizontal, tr("Sender"));
@@ -85,6 +83,8 @@ MainWindow::MainWindow(QWidget *parent) :
     setMinimumSize(820, 600);
 
     connectSignals();
+    const bool listening = mTransServer->listen();
+    setupHeader(listening);
 }
 
 void MainWindow::setupTransferView(QTableView* view)
@@ -622,7 +622,11 @@ void MainWindow::deleteReceiverFileInCurrentIndex()
                                                             QMessageBox::Yes | QMessageBox::No,
                                                             QMessageBox::No);
     if (ret == QMessageBox::Yes) {
-        QFile::remove(fileName);
+        if (QFile::exists(fileName) && !QFile::remove(fileName)) {
+            QMessageBox::warning(this, tr("Delete file"),
+                                 tr("Cannot delete file:\n%1").arg(fileName.toHtmlEscaped()));
+            return;
+        }
         mReceiverModel->removeTransfer(currIndex.row());
     }
 }
@@ -802,8 +806,10 @@ void MainWindow::setupSectionCards()
         connect(model, &QAbstractItemModel::modelReset, this,
                 [this]() { updateSectionCounts(); });
         connect(model, &QAbstractItemModel::dataChanged, this,
-                [this](const QModelIndex&, const QModelIndex&, const QVector<int>&) {
-                    updateSectionCounts();
+                [this](const QModelIndex& topLeft, const QModelIndex& bottomRight, const QVector<int>&) {
+                    const int stateColumn = (int) TransferTableModel::Column::State;
+                    if (topLeft.column() <= stateColumn && bottomRight.column() >= stateColumn)
+                        updateSectionCounts();
                 });
     };
     watchModel(mSenderModel);

@@ -39,6 +39,7 @@ private Q_SLOTS:
     void onBytesWritten(qint64 bytes);
     void onConnected();
     void onDisconnected();
+    void onSocketError(QAbstractSocket::SocketError error);
 
 private:
     void finish();

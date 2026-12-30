@@ -20,6 +20,7 @@
 #include <QJsonDocument>
 #include <QDir>
 #include <QFileInfo>
+#include <cmath>
 
 #include "util.h"
 #include "receiver.h"
@@ -122,17 +123,18 @@ void Receiver::cancel()
             mFile->close();
             mFile->remove();
         }
+        if (mSocket)
+            mSocket->disconnectFromHost();
     }
 }
 
 void Receiver::onDisconnected()
 {
-    TransferState state = mInfo->getState();
+    const TransferState state = mInfo->getState();
     if (state == TransferState::Finish || state == TransferState::Cancelled ||
         state == TransferState::Disconnected)
         return;
-    mInfo->setState(TransferState::Disconnected);
-    emit mInfo->errorOcurred(tr("Sender disconnected"));
+    failTransfer(tr("Sender disconnected"));
 }
 
 void Receiver::failTransfer(const QString& error, bool removeFile)
@@ -143,24 +145,49 @@ void Receiver::failTransfer(const QString& error, bool removeFile)
             mFile->remove();
     }
     mInfo->setState(TransferState::Disconnected);
-    emit mInfo->errorOcurred(error);
     clearReadBuffer();
     if (mSocket)
         mSocket->disconnectFromHost();
+    emit mInfo->errorOcurred(error);
 }
 
 void Receiver::processHeaderPacket(QByteArray& data)
 {
-    QJsonObject obj = QJsonDocument::fromJson(data).object();
-    const qint64 fileSize = obj.value("size").toVariant().value<qint64>();
-    QString fileName = obj.value("name").toString();
-    QString folderName = obj.value("folder").toString();
-    if (fileSize < 0 || !isSafeFileName(fileName) || !isSafeFolderName(folderName)) {
+    const TransferState initialState = mInfo->getState();
+    if (initialState != TransferState::Waiting &&
+        !(initialState == TransferState::Paused && !mFile)) {
+        failTransfer(tr("Unexpected file header"));
+        return;
+    }
+
+    const QJsonDocument document = QJsonDocument::fromJson(data);
+    if (!document.isObject()) {
+        failTransfer(tr("Invalid file header"));
+        return;
+    }
+
+    const QJsonObject obj = document.object();
+    const QJsonValue sizeValue = obj.value("size");
+    const QJsonValue nameValue = obj.value("name");
+    const QJsonValue folderValue = obj.value("folder");
+    const double size = sizeValue.toDouble();
+    if (!sizeValue.isDouble() || !nameValue.isString() || !folderValue.isString() ||
+        !std::isfinite(size) || size < 0 || size > 9007199254740991.0 ||
+        std::floor(size) != size) {
+        failTransfer(tr("Invalid file header"));
+        return;
+    }
+
+    const qint64 fileSize = static_cast<qint64>(size);
+    QString fileName = nameValue.toString();
+    QString folderName = folderValue.toString();
+    if (!isSafeFileName(fileName) || !isSafeFolderName(folderName)) {
         failTransfer(tr("Invalid file path"));
         return;
     }
 
     mFileSize = fileSize;
+    mBytesRead = 0;
     mInfo->setDataSize(mFileSize);
     folderName.replace('\\', '/');
 
@@ -205,15 +232,26 @@ void Receiver::processHeaderPacket(QByteArray& data)
     }
 
     mInfo->setState(TransferState::Transfering);
+    if (initialState == TransferState::Paused)
+        mInfo->setState(TransferState::Paused);
     emit mInfo->fileOpened();
 }
 
 void Receiver::processDataPacket(QByteArray& data)
 {
     const TransferState state = mInfo->getState();
-    if ((state != TransferState::Transfering && state != TransferState::Paused) ||
-        !mFile || !mFile->isOpen() || mBytesRead + data.size() > mFileSize)
+    if (state != TransferState::Transfering && state != TransferState::Paused) {
+        failTransfer(tr("Unexpected data packet"));
         return;
+    }
+    if (!mFile || !mFile->isOpen()) {
+        failTransfer(tr("File is not open"));
+        return;
+    }
+    if (mBytesRead < 0 || mBytesRead > mFileSize || data.size() > mFileSize - mBytesRead) {
+        failTransfer(tr("Invalid data packet"));
+        return;
+    }
 
     qint64 totalWritten = 0;
     while (totalWritten < data.size()) {
@@ -265,6 +303,11 @@ void Receiver::processFinishPacket(QByteArray& data)
 void Receiver::processCancelPacket(QByteArray& data)
 {
     Q_UNUSED(data);
+
+    const TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled ||
+        state == TransferState::Disconnected)
+        return;
 
     mInfo->setState(TransferState::Cancelled);
     mInfo->setProgress(0);
