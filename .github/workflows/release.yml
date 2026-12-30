@@ -188,7 +188,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sed -i "s/^#define MyAppVersion .*/#define MyAppVersion \"$VERSION\"/" packaging/windows/LANShare_setup_script.iss
+          sed -i \
+            -e "s/^#define MyAppVersion .*/#define MyAppVersion \"$VERSION\"/" \
+            -e "s/^OutputBaseFilename=.*/OutputBaseFilename=LANShare-${VERSION}-win64-setup/" \
+            packaging/windows/LANShare_setup_script.iss
 
       - name: Install Inno Setup
         shell: pwsh
@@ -202,10 +205,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' 'packaging\windows\LANShare_setup_script.iss'
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-          $installer = 'packaging\windows\Output\setup.exe'
-          if (-not (Test-Path $installer)) { throw 'Inno Setup did not produce setup.exe' }
+          $installerName = "LANShare-{0}-win64-setup.exe" -f $env:VERSION
+          $installer = Join-Path 'packaging\windows\Output' $installerName
+          if (-not (Test-Path $installer)) { throw "Inno Setup did not produce $installerName" }
           New-Item -ItemType Directory -Force -Path release | Out-Null
-          $asset = Join-Path 'release' ("LANShare-{0}-win64-setup.exe" -f $env:VERSION)
+          $asset = Join-Path 'release' $installerName
           Copy-Item -Path $installer -Destination $asset -Force
 
       - name: Upload Windows artifact
