@@ -33,16 +33,21 @@ public:
     explicit TransferServer(DeviceListModel* devList, QObject *parent = nullptr);
 
     bool listen(const QHostAddress& addr = QHostAddress::Any);
+    bool listen(const QHostAddress& addr, quint16 lanSharePort, quint16 duktoPort);
+    quint16 transferPort() const;
+    quint16 duktoTransferPort() const;
 
 Q_SIGNALS:
     void newReceiverAdded(Receiver* receiver);
 
 private Q_SLOTS:
     void onNewConnection();
+    void onNewDuktoConnection();
 
 private:
     DeviceListModel* mDevList;
     QTcpServer* mServer;
+    QTcpServer* mDuktoServer;
 };
 
 #endif // TRANSFERSERVER_H

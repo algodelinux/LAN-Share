@@ -19,6 +19,8 @@
 #ifndef RECEIVER_H
 #define RECEIVER_H
 
+#include <QHash>
+
 #include "transfer.h"
 #include "model/device.h"
 
@@ -26,6 +28,10 @@ class Receiver : public Transfer
 {
 public:
     Receiver(const Device& sender, QTcpSocket* socket, QObject* parent = nullptr);
+    Receiver(const Device& sender, QTcpSocket* socket, Device::Protocol protocol,
+             QObject* parent = nullptr);
+
+    void start();
 
     inline Device getSender() const { return mSenderDev; }
     inline qint64 getReceivedFileSize() const { return mFileSize; }
@@ -36,9 +42,22 @@ public:
     void cancel() override;
 
 private Q_SLOTS:
+    void onReadyRead() override;
     void onDisconnected();
 
 private:
+    enum class DuktoState {
+        TotalElements,
+        TotalSize,
+        ElementName,
+        ElementSize,
+        ElementData
+    };
+
+    void processDuktoData();
+    bool prepareDuktoElement();
+    void completeDuktoElement();
+    void finishDuktoSession();
     void processHeaderPacket(QByteArray& data) override;
     void processDataPacket(QByteArray& data) override;
     void processFinishPacket(QByteArray& data) override;
@@ -46,9 +65,22 @@ private:
     void failTransfer(const QString& error, bool removeFile = true);
 
     Device mSenderDev;
+    Device::Protocol mProtocol;
 
     qint64 mFileSize;
     qint64 mBytesRead;
+
+    DuktoState mDuktoState{DuktoState::TotalElements};
+    QByteArray mDuktoBuff;
+    qint64 mDuktoSessionElements{0};
+    qint64 mDuktoSessionBytes{0};
+    qint64 mDuktoElementsReceived{0};
+    qint64 mDuktoSessionBytesReceived{0};
+    QString mDuktoElementName;
+    qint64 mDuktoElementSize{0};
+    qint64 mDuktoElementBytesRead{0};
+    bool mDuktoElementIsDirectory{false};
+    QHash<QString, QString> mDuktoDirectoryNames;
 };
 
 #endif // RECEIVER_H

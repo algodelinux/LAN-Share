@@ -30,20 +30,21 @@ DeviceListModel::DeviceListModel(DeviceBroadcaster* deviceBC, QObject* parent)
     }
 
     connect(mDBC, &DeviceBroadcaster::broadcastReceived, this, &DeviceListModel::onBCReceived);
+    connect(mDBC, &DeviceBroadcaster::broadcastRemoved, this, &DeviceListModel::onBCRemoved);
 }
 
 void DeviceListModel::onBCReceived(const Device &fromDevice)
 {
     const QString id = fromDevice.getId();
-    if (!fromDevice.isValid() || id == Settings::instance()->getMyDevice().getId())
+    if (!fromDevice.isValid() ||
+        (fromDevice.getProtocol() == Device::Protocol::LanShare &&
+         id == Settings::instance()->getMyDevice().getId()))
         return;
 
     for (int i = 0; i < mDevices.size(); ++i) {
         const Device& current = mDevices.at(i);
-        if (current.getId() == id) {
-            if (current.getName() != fromDevice.getName() ||
-                current.getOSName() != fromDevice.getOSName() ||
-                current.getAddress() != fromDevice.getAddress()) {
+        if (current.getId() == id && current.getProtocol() == fromDevice.getProtocol()) {
+            if (current != fromDevice) {
                 mDevices[i] = fromDevice;
                 const QModelIndex deviceIndex = index(i, 0);
                 emit dataChanged(deviceIndex, deviceIndex,
@@ -56,6 +57,20 @@ void DeviceListModel::onBCReceived(const Device &fromDevice)
     beginInsertRows(QModelIndex(), mDevices.size(), mDevices.size());
     mDevices.push_back(fromDevice);
     endInsertRows();
+}
+
+void DeviceListModel::onBCRemoved(const Device &fromDevice)
+{
+    for (int i = 0; i < mDevices.size(); ++i) {
+        const Device& current = mDevices.at(i);
+        if (current.getId() == fromDevice.getId() &&
+            current.getProtocol() == fromDevice.getProtocol()) {
+            beginRemoveRows(QModelIndex(), i, i);
+            mDevices.remove(i);
+            endRemoveRows();
+            return;
+        }
+    }
 }
 
 QVector<Device> DeviceListModel::getDevices() const
@@ -77,12 +92,15 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
         Device dev = mDevices[index.row()];
         switch (role) {
         case Qt::DisplayRole : {
-            return dev.getName() + "  (" + dev.getOSName() + ")";
+            const QString protocol = dev.getProtocol() == Device::Protocol::Dukto ? "  [Dukto]" : "";
+            return dev.getName() + "  (" + dev.getOSName() + ")" + protocol;
         }
         case Qt::ToolTipRole : {
             QString str = dev.getId().toHtmlEscaped() + "<br>" +
                           dev.getName().toHtmlEscaped() + " (" + dev.getOSName().toHtmlEscaped() + ")<br>" +
                           dev.getAddress().toString().toHtmlEscaped();
+            if (dev.getProtocol() == Device::Protocol::Dukto)
+                str += "<br>Dukto<br>" + tr("Port") + ": " + QString::number(dev.getTransferPort());
             return str;
         }
         case Qt::DecorationRole : {
@@ -142,6 +160,16 @@ Device DeviceListModel::device(const QHostAddress &address) const
         if (dev.getAddress() == address) {
             return dev;
         }
+    }
+
+    return Device();
+}
+
+Device DeviceListModel::device(const QHostAddress &address, Device::Protocol protocol) const
+{
+    for (const Device& dev : mDevices) {
+        if (dev.getAddress() == address && dev.getProtocol() == protocol)
+            return dev;
     }
 
     return Device();

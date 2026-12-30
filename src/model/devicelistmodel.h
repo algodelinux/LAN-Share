@@ -37,12 +37,14 @@ public:
     Device device(int index) const;
     Device device(const QString& id) const;
     Device device(const QHostAddress& address) const;
+    Device device(const QHostAddress& address, Device::Protocol protocol) const;
 
     QVector<Device> getDevices() const;
     void setDevices(const QVector<Device> &getDevices);
 
 private Q_SLOTS:
     void onBCReceived(const Device &fromDevice);
+    void onBCRemoved(const Device &fromDevice);
 
 private:
     DeviceBroadcaster* mDBC;

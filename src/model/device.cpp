@@ -18,8 +18,9 @@
 
 #include "device.h"
 
-Device::Device(const QString &id, const QString &name, const QString &osName, const QHostAddress &addr)
-: mId{id}, mName{name}, mOSName{osName}, mAddress{addr}
+Device::Device(const QString &id, const QString &name, const QString &osName, const QHostAddress &addr,
+               Protocol protocol, quint16 transferPort)
+: mId{id}, mName{name}, mOSName{osName}, mAddress{addr}, mProtocol{protocol}, mTransferPort{transferPort}
 {
 }
 
@@ -48,9 +49,20 @@ void Device::setOSName(const QString& osName)
     mOSName = osName;
 }
 
+void Device::setProtocol(Protocol protocol)
+{
+    mProtocol = protocol;
+}
+
+void Device::setTransferPort(quint16 port)
+{
+    mTransferPort = port;
+}
+
 bool Device::operator==(const Device& other) const
 {
-    return mId == other.getId() && mName == other.getName() && mAddress == other.getAddress();
+    return mId == other.getId() && mName == other.getName() && mAddress == other.getAddress() &&
+           mProtocol == other.getProtocol() && mTransferPort == other.getTransferPort();
 }
 
 bool Device::operator!=(const Device& other) const

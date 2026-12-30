@@ -38,3 +38,13 @@ jobs:
 
       - name: Compile
         run: make -C build -j"$(nproc)"
+
+      - name: Build interoperability tests
+        run: |
+          mkdir -p build-tests
+          cd build-tests
+          qmake ../tests/duktointerop.pro
+          make -j"$(nproc)"
+
+      - name: Run interoperability tests
+        run: ./build-tests/tst_duktointerop
