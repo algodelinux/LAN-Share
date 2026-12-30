@@ -111,7 +111,24 @@ jobs:
           cp packaging/linux/debian/LANShare.desktop "$root/usr/share/applications/LANShare.desktop"
           cp packaging/linux/debian/lanshare-icon.png "$root/usr/share/pixmaps/lanshare-icon.png"
           cp LICENSE "$root/usr/share/doc/lanshare/copyright"
-          depends="$(dpkg-shlibdeps -O "$root/usr/lib/LANShare/LANShare" | sed -n 's/^shlibs:Depends=//p')"
+          shlib_dir="$GITHUB_WORKSPACE/build/shlibdeps"
+          mkdir -p "$shlib_dir/debian"
+          printf '%s\n' \
+            'Source: lanshare' \
+            'Section: net' \
+            'Priority: optional' \
+            'Maintainer: LAN Share contributors' \
+            'Standards-Version: 4.6.0' \
+            '' \
+            'Package: lanshare' \
+            'Architecture: amd64' \
+            'Description: LAN Share' \
+            > "$shlib_dir/debian/control"
+          depends="$(
+            cd "$shlib_dir"
+            dpkg-shlibdeps -O "$root/usr/lib/LANShare/LANShare" |
+              sed -n 's/^shlibs:Depends=//p'
+          )"
           if [[ -n "$depends" ]]; then
             echo "Depends: $depends" >> "$root/DEBIAN/control"
           fi
