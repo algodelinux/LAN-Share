@@ -1,0 +1,234 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - '[0-9]*.*.*'
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to publish (for example, 1.3.0 or v1.3.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  prepare:
+    name: Resolve release version
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          read_version() {
+            local component="$1"
+            sed -n "s/.*PROGRAM_${component}_VER{\([0-9][0-9]*\)};.*/\1/p" src/settings.h
+          }
+          source_version="$(read_version X).$(read_version Y).$(read_version Z)"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            version="$source_version"
+            tag=""
+          else
+            tag="$RELEASE_TAG"
+            version="${tag#v}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Invalid release tag: $tag" >&2
+              exit 1
+            fi
+            if [[ "$version" != "$source_version" ]]; then
+              echo "Tag $tag does not match source version $source_version" >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+  debian:
+    name: Build Debian package
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            dpkg-dev \
+            qt5-qmake \
+            qtbase5-dev \
+            qtbase5-dev-tools \
+            libgl1-mesa-dev
+
+      - name: Compile
+        run: |
+          mkdir -p build
+          cd build
+          qmake ../src/LANShare.pro CONFIG+=release
+          make -j"$(nproc)"
+
+      - name: Assemble Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE/build/debian/lanshare"
+          rm -rf "$root"
+          mkdir -p "$root/DEBIAN" \
+            "$root/usr/lib/LANShare" \
+            "$root/usr/share/applications" \
+            "$root/usr/share/pixmaps" \
+            "$root/usr/share/doc/lanshare"
+          cp packaging/linux/debian/DEBIAN/control "$root/DEBIAN/control"
+          sed -i \
+            -e 's/^Package:.*/Package: lanshare/' \
+            -e "s/^Version:.*/Version: ${VERSION}-1/" \
+            "$root/DEBIAN/control"
+          cp build/LANShare "$root/usr/lib/LANShare/LANShare"
+          cp packaging/linux/debian/LANShare.sh "$root/usr/lib/LANShare/LANShare.sh"
+          chmod 755 "$root/usr/lib/LANShare/LANShare" "$root/usr/lib/LANShare/LANShare.sh"
+          cp packaging/linux/debian/LANShare.desktop "$root/usr/share/applications/LANShare.desktop"
+          cp packaging/linux/debian/lanshare-icon.png "$root/usr/share/pixmaps/lanshare-icon.png"
+          cp LICENSE "$root/usr/share/doc/lanshare/copyright"
+          depends="$(dpkg-shlibdeps -O "$root/usr/lib/LANShare/LANShare" | sed -n 's/^shlibs:Depends=//p')"
+          if [[ -n "$depends" ]]; then
+            echo "Depends: $depends" >> "$root/DEBIAN/control"
+          fi
+          mkdir -p release
+          dpkg-deb --build --root-owner-group "$root" "release/lanshare_${VERSION}-1_amd64.deb"
+          dpkg-deb --info "release/lanshare_${VERSION}-1_amd64.deb"
+
+      - name: Upload Debian artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: debian-package
+          path: release/lanshare_*.deb
+          if-no-files-found: error
+
+  windows:
+    name: Build Windows installer
+    needs: prepare
+    runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install Qt 5
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 5.15.2
+          host: windows
+          target: desktop
+          arch: win64_msvc2019_64
+          cache: true
+
+      - name: Compile
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if not exist build-windows mkdir build-windows
+          cd build-windows
+          qmake ..\src\LANShare.pro CONFIG+=release
+          nmake
+
+      - name: Stage Qt runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Join-Path $env:GITHUB_WORKSPACE 'packaging\windows\bin'
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          $exe = Get-ChildItem -Path 'build-windows' -Filter 'LANShare.exe' -Recurse | Select-Object -First 1
+          if ($null -eq $exe) { throw 'LANShare.exe was not produced' }
+          $target = Join-Path $bin 'LANShare.exe'
+          Copy-Item -Path $exe.FullName -Destination $target -Force
+          & windeployqt --release --compiler-runtime --dir $bin $target
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
+
+      - name: Set installer version
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i "s/^#define MyAppVersion .*/#define MyAppVersion \"$VERSION\"/" packaging/windows/LANShare_setup_script.iss
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Chocolatey failed with exit code $LASTEXITCODE" }
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' 'packaging\windows\LANShare_setup_script.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $installer = 'packaging\windows\Output\setup.exe'
+          if (-not (Test-Path $installer)) { throw 'Inno Setup did not produce setup.exe' }
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $asset = Join-Path 'release' ("LANShare-{0}-win64-setup.exe" -f $env:VERSION)
+          Copy-Item -Path $installer -Destination $asset -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: release/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    if: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' }}
+    needs: [prepare, debian, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create release and upload assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mapfile -t deb_assets < <(find release-assets -maxdepth 1 -type f -name '*.deb')
+          mapfile -t exe_assets < <(find release-assets -maxdepth 1 -type f -name '*.exe')
+          if [[ "${#deb_assets[@]}" -ne 1 || "${#exe_assets[@]}" -ne 1 ]]; then
+            echo "Expected one .deb and one .exe; found ${#deb_assets[@]} and ${#exe_assets[@]}" >&2
+            exit 1
+          fi
+          gh release create "$TAG" "${deb_assets[@]}" "${exe_assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "LAN Share $VERSION" \
+            --notes "Automated release for LAN Share $VERSION" \
+            --verify-tag
