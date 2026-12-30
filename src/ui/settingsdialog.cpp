@@ -17,6 +17,7 @@
 */
 
 #include <QFileDialog>
+#include <QStyle>
 
 #include "settingsdialog.h"
 #include "ui_settingsdialog.h"
@@ -28,6 +29,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
     ui(new Ui::SettingsDialog)
 {
     ui->setupUi(this);
+    ui->pushButton->setObjectName("primaryButton");
+    ui->pushButton->style()->unpolish(ui->pushButton);
+    ui->pushButton->style()->polish(ui->pushButton);
     assign();
 }
 

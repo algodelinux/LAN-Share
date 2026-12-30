@@ -54,7 +54,7 @@ bool Sender::start()
         emit mInfo->fileOpened();
     }
 
-    if (mFileSize > 0) {
+    if (ok) {
         QHostAddress receiverAddress = mReceiverDev.getAddress();
         setSocket(new QTcpSocket(this));
         mSocket->connectToHost(receiverAddress, Settings::instance()->getTransferPort(), QAbstractSocket::ReadWrite);
@@ -99,10 +99,15 @@ void Sender::onConnected()
 {
     mInfo->setState(TransferState::Transfering);
     sendHeader();
+    if (mBytesRemaining <= 0)
+        finish();
 }
 
 void Sender::onDisconnected()
 {
+    TransferState state = mInfo->getState();
+    if (state == TransferState::Finish || state == TransferState::Cancelled)
+        return;
     mInfo->setState(TransferState::Disconnected);
     emit mInfo->errorOcurred(tr("Receiver disconnected"));
 }
@@ -119,6 +124,7 @@ void Sender::onBytesWritten(qint64 bytes)
 void Sender::finish()
 {
     mFile->close();
+    mInfo->setProgress(100);
     mInfo->setState(TransferState::Finish);
     emit mInfo->done();
 
@@ -136,8 +142,11 @@ void Sender::sendData()
     }
 
     qint64 bytesRead = mFile->read(mFileBuff.data(), mFileBuffSize);
-    if (bytesRead == -1) {
+    if (bytesRead <= 0) {
         emit mInfo->errorOcurred(tr("Error while reading file."));
+        mInfo->setState(TransferState::Disconnected);
+        if (mSocket)
+            mSocket->disconnectFromHost();
         return;
     }
 
@@ -145,9 +154,11 @@ void Sender::sendData()
     if (mBytesRemaining < 0)
         mBytesRemaining = 0;
 
-    mInfo->setProgress( (int) ((mFileSize-mBytesRemaining) * 100 / mFileSize) );
+    if (mFileSize > 0)
+        mInfo->setProgress( (int) ((mFileSize-mBytesRemaining) * 100 / mFileSize) );
 
-    writePacket(mFileBuffSize, PacketType::Data, mFileBuff);
+    writePacket(static_cast<qint32>(bytesRead), PacketType::Data,
+                mFileBuff.left(static_cast<int>(bytesRead)));
 
     if (!mBytesRemaining) {
         finish();

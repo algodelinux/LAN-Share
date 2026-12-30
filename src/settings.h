@@ -38,14 +38,18 @@
 const QString PROGRAM_NAME{"LAN Share"};
 const QString PROGRAM_DESC{"A simple program that let you transfer files over local area network (LAN) easily."};
 constexpr int PROGRAM_X_VER{1};
-constexpr int PROGRAM_Y_VER{2};
-constexpr int PROGRAM_Z_VER{1};
+constexpr int PROGRAM_Y_VER{3};
+constexpr int PROGRAM_Z_VER{0};
 const QString SETTINGS_FILE{"LANSConfig"};
 
 class Settings
 {
 public:
-    static Settings* instance() { return obj; }
+    static Settings* instance() {
+        if (!obj)
+            obj = new Settings;
+        return obj;
+    }
 
     quint16 getBroadcastPort() const;
     quint16 getTransferPort() const;

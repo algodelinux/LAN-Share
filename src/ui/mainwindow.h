@@ -27,6 +27,10 @@
 #include "transfer/devicebroadcaster.h"
 #include "transfer/transferserver.h"
 
+class QTableView;
+class QLabel;
+class QToolButton;
+
 namespace Ui {
 class MainWindow;
 }
@@ -90,8 +94,13 @@ private Q_SLOTS:
 
 private:
     void setupActions();
-    void setupToolbar();
+    void setupHeader(bool listening);
+    void setupSectionCards();
+    void updateSectionCounts();
+    void updateThemeButton();
+    void toggleTheme();
     void setupSystrayIcon();
+    void setupTransferView(QTableView* view);
     void connectSignals();
     void sendFile(const QString& folderName, const QString& fileName, const Device& receiver);
     void selectReceiversAndSendTheFiles(QVector<QPair<QString, QString> > dirNameAndFullPath);
@@ -100,6 +109,13 @@ private:
     bool anyActiveReceiver();
 
     bool mForceQuit{false};
+    bool mDarkMode{false};
+    QLabel* mConnectionStatus{nullptr};
+    QToolButton* mThemeButton{nullptr};
+    QLabel* mUploadsCount{nullptr};
+    QLabel* mDownloadsCount{nullptr};
+    QLabel* mUploadsEmpty{nullptr};
+    QLabel* mDownloadsEmpty{nullptr};
     Ui::MainWindow *ui;
     QSystemTrayIcon* mSystrayIcon;
     QMenu* mSystrayMenu;

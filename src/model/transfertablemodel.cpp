@@ -46,26 +46,28 @@ int TransferTableModel::columnCount(const QModelIndex &parent) const
 
 QVariant TransferTableModel::data(const QModelIndex &index, int role) const
 {
-    if (index.isValid()) {
-        TransferInfo* info = mTransfers.at(index.row())->getTransferInfo();
+    if (!index.isValid() || index.row() < 0 || index.row() >= mTransfers.size() ||
+        index.column() < 0 || index.column() >= static_cast<int>(Column::Count))
+        return QVariant();
 
-        if (info) {
-            Column col = (Column) index.column();
+    Transfer* transfer = mTransfers.at(index.row());
+    TransferInfo* info = transfer ? transfer->getTransferInfo() : nullptr;
+    if (!info)
+        return QVariant();
 
-            if (role == Qt::DisplayRole) {
-                switch (col) {
-                case Column::Peer : return info->getPeer().getName();
-                case Column::FileName : return info->getFilePath();
-                case Column::FileSize : return Util::sizeToString(info->getDataSize());
-                case Column::State : return getStateString(info->getState());
-                case Column::Progress : return info->getProgress();
-                default : break; 
-                }
-            }
-            else if (role == Qt::ForegroundRole && col == Column::State) {
-                return getStateColor(info->getState());
-            }
+    Column col = (Column) index.column();
+    if (role == Qt::DisplayRole) {
+        switch (col) {
+        case Column::Peer : return info->getPeer().getName();
+        case Column::FileName : return info->getFilePath();
+        case Column::FileSize : return Util::sizeToString(info->getDataSize());
+        case Column::State : return getStateString(info->getState());
+        case Column::Progress : return info->getProgress();
+        default : break;
         }
+    }
+    else if (role == Qt::ForegroundRole && col == Column::State) {
+        return getStateColor(info->getState());
     }
 
     return QVariant();
@@ -73,6 +75,9 @@ QVariant TransferTableModel::data(const QModelIndex &index, int role) const
 
 QVariant TransferTableModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
+    if (section < 0 || section >= static_cast<int>(Column::Count))
+        return QVariant();
+
     if (orientation == Qt::Horizontal && role == Qt::DisplayRole) {
         Column col = (Column) section;
         switch (col) {
@@ -90,18 +95,20 @@ QVariant TransferTableModel::headerData(int section, Qt::Orientation orientation
 
 void TransferTableModel::insertTransfer(Transfer *t)
 {
-    if (!t) {
+    TransferInfo* info = t ? t->getTransferInfo() : nullptr;
+    if (!info)
         return;
-    }
 
     beginInsertRows(QModelIndex(), 0, 0);
     mTransfers.prepend(t);
     endInsertRows();
-    emit dataChanged(index(1, 0), index(mTransfers.size()-1, (int) Column::Count));
+    if (mTransfers.size() > 1)
+        emit dataChanged(index(1, 0), index(mTransfers.size()-1, (int) Column::Count - 1));
 
-    TransferInfo* info = t->getTransferInfo();
     connect(info, &TransferInfo::fileOpened, [=]() {
         int idx = mTransfers.indexOf(info->getOwner());
+        if (idx < 0)
+            return;
         QModelIndex fNameIdx = index(idx, (int) Column::FileName);
         QModelIndex fSizeIdx = index(idx, (int) Column::FileSize);
         emit dataChanged(fNameIdx, fSizeIdx);
@@ -111,6 +118,8 @@ void TransferTableModel::insertTransfer(Transfer *t)
         Q_UNUSED(state);
 
         int idx = mTransfers.indexOf(info->getOwner());
+        if (idx < 0)
+            return;
         QModelIndex stateIdx = index(idx, (int) Column::State);
         emit dataChanged(stateIdx, stateIdx);
     });
@@ -120,7 +129,10 @@ void TransferTableModel::clearCompleted()
 {
     for (int i = 0; i < mTransfers.size(); i++) {
         Transfer* t = mTransfers.at(i);
-        TransferState state = t->getTransferInfo()->getState();
+        TransferInfo* info = t ? t->getTransferInfo() : nullptr;
+        if (!info)
+            continue;
+        TransferState state = info->getState();
         if (state == TransferState::Idle ||
                 state == TransferState::Finish ||
                 state == TransferState::Disconnected ||
@@ -146,7 +158,8 @@ Transfer* TransferTableModel::getTransfer(int index) const
 
 TransferInfo* TransferTableModel::getTransferInfo(int index) const
 {
-    return getTransfer(index)->getTransferInfo();
+    Transfer* t = getTransfer(index);
+    return t ? t->getTransferInfo() : nullptr;
 }
 
 void TransferTableModel::removeTransfer(int index)
@@ -164,13 +177,13 @@ void TransferTableModel::removeTransfer(int index)
 QString TransferTableModel::getStateString(TransferState state) const
 {
     switch (state) {
-    case TransferState::Idle : return tr("Idle");
+    case TransferState::Idle : return tr("Ready");
     case TransferState::Waiting : return tr("Waiting");
     case TransferState::Disconnected : return tr("Disconnected");
     case TransferState::Paused : return tr("Paused");
     case TransferState::Cancelled : return tr("Cancelled");
-    case TransferState::Transfering : return tr("Transfering");
-    case TransferState::Finish : return tr("Finish");
+    case TransferState::Transfering : return tr("Transferring");
+    case TransferState::Finish : return tr("Completed");
     }
 
     return QString();
@@ -179,13 +192,13 @@ QString TransferTableModel::getStateString(TransferState state) const
 QColor TransferTableModel::getStateColor(TransferState state) const
 {
     switch (state) {
-    case TransferState::Idle : return QColor("black");
-    case TransferState::Waiting : return QColor("orange");
-    case TransferState::Disconnected : return QColor("red");
-    case TransferState::Paused : return QColor("orange");
-    case TransferState::Cancelled : return QColor("red");
-    case TransferState::Transfering : return QColor("blue");
-    case TransferState::Finish : return QColor("green");
+    case TransferState::Idle : return QColor("#64748B");
+    case TransferState::Waiting : return QColor("#D97706");
+    case TransferState::Disconnected : return QColor("#DC2626");
+    case TransferState::Paused : return QColor("#D97706");
+    case TransferState::Cancelled : return QColor("#DC2626");
+    case TransferState::Transfering : return QColor("#2563EB");
+    case TransferState::Finish : return QColor("#15803D");
     }
 
     return QColor();

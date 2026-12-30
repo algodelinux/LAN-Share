@@ -26,6 +26,15 @@
 #include <QtDebug>
 #include <QListView>
 #include <QTreeView>
+#include <QTableView>
+#include <QHeaderView>
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QLabel>
+#include <QSizePolicy>
 
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
@@ -35,6 +44,7 @@
 #include "settings.h"
 #include "aboutdialog.h"
 #include "util.h"
+#include "theme.h"
 #include "transfer/sender.h"
 #include "transfer/receiver.h"
 
@@ -43,8 +53,8 @@ MainWindow::MainWindow(QWidget *parent) :
     ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    mDarkMode = Theme::isDark();
     setupActions();
-    setupToolbar();
     setupSystrayIcon();
     setWindowTitle(PROGRAM_NAME);
 
@@ -54,7 +64,8 @@ MainWindow::MainWindow(QWidget *parent) :
     mReceiverModel = new TransferTableModel(this);
     mDeviceModel = new DeviceListModel(mBroadcaster, this);
     mTransServer = new TransferServer(mDeviceModel, this);
-    mTransServer->listen();
+    const bool listening = mTransServer->listen();
+    setupHeader(listening);
 
 //    mSenderModel->setHeaderData((int) TransferTableModel::Column::Peer, Qt::Horizontal, tr("Receiver"));
 //    mReceiverModel->setHeaderData((int) TransferTableModel::Column::Peer, Qt::Horizontal, tr("Sender"));
@@ -62,13 +73,38 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->senderTableView->setModel(mSenderModel);
     ui->receiverTableView->setModel(mReceiverModel);
 
-    ui->senderTableView->setColumnWidth((int)TransferTableModel::Column::FileName, 340);
-    ui->senderTableView->setColumnWidth((int)TransferTableModel::Column::Progress, 160);
+    setupTransferView(ui->senderTableView);
+    setupTransferView(ui->receiverTableView);
+    setupSectionCards();
 
-    ui->receiverTableView->setColumnWidth((int)TransferTableModel::Column::FileName, 340);
-    ui->receiverTableView->setColumnWidth((int)TransferTableModel::Column::Progress, 160);
+    ui->uploadsHeader->setProperty("header", true);
+    ui->downloadsHeader->setProperty("header", true);
+    ui->uploadsIcon->setProperty("dim", true);
+    ui->downloadsIcon->setProperty("dim", true);
+
+    setMinimumSize(820, 600);
 
     connectSignals();
+}
+
+void MainWindow::setupTransferView(QTableView* view)
+{
+    view->setAlternatingRowColors(true);
+    view->setShowGrid(false);
+    view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view->setSelectionMode(QAbstractItemView::SingleSelection);
+    view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    view->verticalHeader()->setDefaultSectionSize(34);
+    view->verticalHeader()->setMinimumSectionSize(34);
+
+    QHeaderView* header = view->horizontalHeader();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode((int)TransferTableModel::Column::Peer, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode((int)TransferTableModel::Column::FileName, QHeaderView::Stretch);
+    header->setSectionResizeMode((int)TransferTableModel::Column::FileSize, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode((int)TransferTableModel::Column::State, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode((int)TransferTableModel::Column::Progress, QHeaderView::Fixed);
+    view->setColumnWidth((int)TransferTableModel::Column::Progress, 170);
 }
 
 MainWindow::~MainWindow()
@@ -160,7 +196,12 @@ void MainWindow::connectSignals()
 void MainWindow::sendFile(const QString& folderName, const QString &filePath, const Device &receiver)
 {
     Sender* sender = new Sender(receiver, folderName, filePath, this);
-    sender->start();
+    if (!sender->start()) {
+        QMessageBox::warning(this, tr("Send failed"),
+                             tr("Cannot open file:\n%1").arg(filePath));
+        sender->deleteLater();
+        return;
+    }
     mSenderModel->insertTransfer(sender);
     QModelIndex progressIdx = mSenderModel->index(0, (int)TransferTableModel::Column::Progress);
 
@@ -282,11 +323,13 @@ void MainWindow::onSenderTableSelectionChanged(const QItemSelection &selected, c
         QModelIndex first = selected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mSenderModel->getTransferInfo(first.row());
-            ui->resumeSenderBtn->setEnabled(ti->canResume());
-            ui->pauseSenderBtn->setEnabled(ti->canPause());
-            ui->cancelSenderBtn->setEnabled(ti->canCancel());
+            if (ti) {
+                ui->resumeSenderBtn->setEnabled(ti->canResume());
+                ui->pauseSenderBtn->setEnabled(ti->canPause());
+                ui->cancelSenderBtn->setEnabled(ti->canCancel());
 
-            connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
+                connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
+            }
         }
 
     }
@@ -296,7 +339,8 @@ void MainWindow::onSenderTableSelectionChanged(const QItemSelection &selected, c
         QModelIndex first = deselected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mSenderModel->getTransferInfo(first.row());
-            disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
+            if (ti)
+                disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedSenderStateChanged);
         }
 
     }
@@ -318,7 +362,8 @@ void MainWindow::onSenderCancelClicked()
     QModelIndex currIndex = ui->senderTableView->currentIndex();
     if (currIndex.isValid()) {
         Transfer* sender = mSenderModel->getTransfer(currIndex.row());
-        sender->cancel();
+        if (sender)
+            sender->cancel();
     }
 }
 
@@ -327,7 +372,8 @@ void MainWindow::onSenderPauseClicked()
     QModelIndex currIndex = ui->senderTableView->currentIndex();
     if (currIndex.isValid()) {
         Transfer* sender = mSenderModel->getTransfer(currIndex.row());
-        sender->pause();
+        if (sender)
+            sender->pause();
     }
 }
 
@@ -336,7 +382,8 @@ void MainWindow::onSenderResumeClicked()
     QModelIndex currIndex = ui->senderTableView->currentIndex();
     if (currIndex.isValid()) {
         Transfer* sender = mSenderModel->getTransfer(currIndex.row());
-        sender->resume();
+        if (sender)
+            sender->resume();
     }
 }
 
@@ -362,11 +409,13 @@ void MainWindow::onReceiverTableSelectionChanged(const QItemSelection &selected,
         QModelIndex first = selected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mReceiverModel->getTransferInfo(first.row());
-            ui->resumeReceiverBtn->setEnabled(ti->canResume());
-            ui->pauseReceiverBtn->setEnabled(ti->canPause());
-            ui->cancelReceiverBtn->setEnabled(ti->canCancel());
+            if (ti) {
+                ui->resumeReceiverBtn->setEnabled(ti->canResume());
+                ui->pauseReceiverBtn->setEnabled(ti->canPause());
+                ui->cancelReceiverBtn->setEnabled(ti->canCancel());
 
-            connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
+                connect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
+            }
         }
 
     }
@@ -376,7 +425,8 @@ void MainWindow::onReceiverTableSelectionChanged(const QItemSelection &selected,
         QModelIndex first = deselected.indexes().first();
         if (first.isValid()) {
             TransferInfo* ti = mReceiverModel->getTransferInfo(first.row());
-            disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
+            if (ti)
+                disconnect(ti, &TransferInfo::stateChanged, this, &MainWindow::onSelectedReceiverStateChanged);
         }
 
     }
@@ -387,7 +437,8 @@ void MainWindow::onReceiverCancelClicked()
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
     if (currIndex.isValid()) {
         Transfer* rec = mReceiverModel->getTransfer(currIndex.row());
-        rec->cancel();
+        if (rec)
+            rec->cancel();
     }
 }
 
@@ -396,7 +447,8 @@ void MainWindow::onReceiverPauseClicked()
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
     if (currIndex.isValid()) {
         Transfer* rec = mReceiverModel->getTransfer(currIndex.row());
-        rec->pause();
+        if (rec)
+            rec->pause();
     }
 }
 
@@ -405,7 +457,8 @@ void MainWindow::onReceiverResumeClicked()
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
     if (currIndex.isValid()) {
         Transfer* rec = mReceiverModel->getTransfer(currIndex.row());
-        rec->resume();
+        if (rec)
+            rec->resume();
     }
 }
 
@@ -416,6 +469,8 @@ void MainWindow::onSenderTableContextMenuRequested(const QPoint& pos)
 
     if (currIndex.isValid()) {
         TransferInfo* ti = mSenderModel->getTransferInfo(currIndex.row());
+        if (!ti)
+            return;
         TransferState state = ti->getState();
         bool enableRemove = state == TransferState::Finish ||
                             state == TransferState::Cancelled ||
@@ -458,6 +513,8 @@ void MainWindow::onReceiverTableContextMenuRequested(const QPoint& pos)
 
     if (currIndex.isValid()) {
         TransferInfo* ti = mReceiverModel->getTransferInfo(currIndex.row());
+        if (!ti)
+            return;
         TransferState state = ti->getState();
         bool enableFileMenu = state == TransferState::Finish;
         bool enableRemove = state == TransferState::Finish ||
@@ -467,7 +524,7 @@ void MainWindow::onReceiverTableContextMenuRequested(const QPoint& pos)
 
         mRecOpenAction->setEnabled(enableFileMenu);
         mRecOpenFolderAction->setEnabled(enableFileMenu);
-        mRecRemoveAction->setEnabled(enableFileMenu | enableRemove);
+        mRecRemoveAction->setEnabled(enableFileMenu || enableRemove);
         mRecDeleteAction->setEnabled(enableFileMenu);
         mRecPauseAction->setEnabled(ti->canPause());
         mRecResumeAction->setEnabled(ti->canResume());
@@ -494,6 +551,8 @@ void MainWindow::onReceiverTableContextMenuRequested(const QPoint& pos)
 void MainWindow::openSenderFileInCurrentIndex()
 {
     QModelIndex currIndex = ui->senderTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mSenderModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString fileName = mSenderModel->data(fileNameIndex).toString();
 
@@ -503,6 +562,8 @@ void MainWindow::openSenderFileInCurrentIndex()
 void MainWindow::openSenderFolderInCurrentIndex()
 {
     QModelIndex currIndex = ui->senderTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mSenderModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString dir = QFileInfo(mSenderModel->data(fileNameIndex).toString()).absoluteDir().absolutePath();
 
@@ -512,12 +573,16 @@ void MainWindow::openSenderFolderInCurrentIndex()
 void MainWindow::removeSenderItemInCurrentIndex()
 {
     QModelIndex currIndex = ui->senderTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     mSenderModel->removeTransfer(currIndex.row());
 }
 
 void MainWindow::openReceiverFileInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mReceiverModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString fileName = mReceiverModel->data(fileNameIndex).toString();
 
@@ -527,6 +592,8 @@ void MainWindow::openReceiverFileInCurrentIndex()
 void MainWindow::openReceiverFolderInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mReceiverModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString dir = QFileInfo(mReceiverModel->data(fileNameIndex).toString()).absoluteDir().absolutePath();
 
@@ -536,17 +603,24 @@ void MainWindow::openReceiverFolderInCurrentIndex()
 void MainWindow::removeReceiverItemInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     mReceiverModel->removeTransfer(currIndex.row());
 }
 
 void MainWindow::deleteReceiverFileInCurrentIndex()
 {
     QModelIndex currIndex = ui->receiverTableView->currentIndex();
+    if (!currIndex.isValid())
+        return;
     QModelIndex fileNameIndex = mReceiverModel->index(currIndex.row(), (int)TransferTableModel::Column::FileName);
     QString fileName = mReceiverModel->data(fileNameIndex).toString();
 
-    QString str = "Are you sure wants to delete<p>" + fileName + "?";
-    QMessageBox::StandardButton ret = QMessageBox::question(this, tr("Delete"), str);
+    QString str = tr("Are you sure you want to delete this file from disk?<br><br><b>%1</b>")
+                  .arg(fileName.toHtmlEscaped());
+    QMessageBox::StandardButton ret = QMessageBox::question(this, tr("Delete file"), str,
+                                                            QMessageBox::Yes | QMessageBox::No,
+                                                            QMessageBox::No);
     if (ret == QMessageBox::Yes) {
         QFile::remove(fileName);
         mReceiverModel->removeTransfer(currIndex.row());
@@ -575,38 +649,212 @@ void MainWindow::quitApp()
     close();
 }
 
-void MainWindow::setupToolbar()
+void MainWindow::setupHeader(bool listening)
 {
-    QMenu* sendMenu = new QMenu();
-    sendMenu->addAction(mSendFilesAction);
-    sendMenu->addAction(mSendFolderAction);
+    ui->mainToolBar->hide();
 
-    QToolButton* sendBtn = new QToolButton();
-    sendBtn->setPopupMode(QToolButton::InstantPopup);
-    sendBtn->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    sendBtn->setText(tr("Send"));
-    sendBtn->setIcon(QIcon(":/img/send.png"));
-    sendBtn->setMenu(sendMenu);
-    ui->mainToolBar->addWidget(sendBtn);
-    ui->mainToolBar->addSeparator();
+    QFrame* header = new QFrame(this);
+    header->setObjectName("appHeader");
+    header->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
-    ui->mainToolBar->addAction(mSettingsAction);
+    QVBoxLayout* headerLayout = new QVBoxLayout(header);
+    headerLayout->setContentsMargins(16, 14, 16, 14);
+    headerLayout->setSpacing(12);
 
-    QWidget* spacer = new QWidget();
-    spacer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    ui->mainToolBar->addWidget(spacer);
+    QHBoxLayout* identityLayout = new QHBoxLayout;
+    identityLayout->setSpacing(12);
 
-    QMenu* menu = new QMenu();
-    menu->addAction(mAboutAction);
-    menu->addAction(mAboutQtAction);
+    QLabel* iconLabel = new QLabel(header);
+    iconLabel->setPixmap(QIcon(":/img/icon.png").pixmap(40, 40));
+    iconLabel->setFixedSize(42, 42);
+    iconLabel->setScaledContents(true);
+    identityLayout->addWidget(iconLabel);
 
-    QToolButton* aboutBtn = new QToolButton();
-    aboutBtn->setText(tr("About"));
-    aboutBtn->setToolTip(tr("About this program"));
-    aboutBtn->setIcon(QIcon(":/img/about.png"));
-    aboutBtn->setMenu(menu);
-    aboutBtn->setPopupMode(QToolButton::InstantPopup);
-    ui->mainToolBar->addWidget(aboutBtn);
+    QVBoxLayout* titleLayout = new QVBoxLayout;
+    titleLayout->setSpacing(2);
+    QLabel* titleLabel = new QLabel(PROGRAM_NAME, header);
+    titleLabel->setProperty("appTitle", true);
+    QLabel* subtitleLabel = new QLabel(Settings::instance()->getDeviceName(), header);
+    subtitleLabel->setProperty("appSubtitle", true);
+    titleLayout->addWidget(titleLabel);
+    titleLayout->addWidget(subtitleLabel);
+    identityLayout->addLayout(titleLayout);
+    identityLayout->addStretch(1);
+
+    mConnectionStatus = new QLabel(listening ? tr("LAN ready") : tr("Server unavailable"), header);
+    mConnectionStatus->setProperty("status", listening ? "ready" : "error");
+    mConnectionStatus->setToolTip(listening ? tr("Transfer server is listening") :
+                                               tr("Transfer server could not be started"));
+    identityLayout->addWidget(mConnectionStatus);
+
+    mThemeButton = new QToolButton(header);
+    mThemeButton->setProperty("headerAction", true);
+    mThemeButton->setCursor(Qt::PointingHandCursor);
+    connect(mThemeButton, &QToolButton::clicked, this, &MainWindow::toggleTheme);
+    identityLayout->addWidget(mThemeButton);
+    headerLayout->addLayout(identityLayout);
+
+    QHBoxLayout* actionsLayout = new QHBoxLayout;
+    actionsLayout->setSpacing(8);
+
+    QToolButton* sendFilesButton = new QToolButton(header);
+    sendFilesButton->setDefaultAction(mSendFilesAction);
+    sendFilesButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    sendFilesButton->setIconSize(QSize(20, 20));
+    sendFilesButton->setProperty("primary", true);
+    sendFilesButton->setCursor(Qt::PointingHandCursor);
+    sendFilesButton->setMinimumHeight(38);
+    sendFilesButton->setToolTip(tr("Send files to a device on your local network"));
+    actionsLayout->addWidget(sendFilesButton);
+
+    QToolButton* sendFolderButton = new QToolButton(header);
+    sendFolderButton->setDefaultAction(mSendFolderAction);
+    sendFolderButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    sendFolderButton->setIconSize(QSize(20, 20));
+    sendFolderButton->setProperty("secondary", true);
+    sendFolderButton->setCursor(Qt::PointingHandCursor);
+    sendFolderButton->setMinimumHeight(38);
+    sendFolderButton->setToolTip(tr("Send a folder to a device on your local network"));
+    actionsLayout->addWidget(sendFolderButton);
+
+    actionsLayout->addStretch(1);
+
+    QToolButton* settingsButton = new QToolButton(header);
+    settingsButton->setDefaultAction(mSettingsAction);
+    settingsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    settingsButton->setIconSize(QSize(20, 20));
+    settingsButton->setProperty("headerAction", true);
+    settingsButton->setCursor(Qt::PointingHandCursor);
+    actionsLayout->addWidget(settingsButton);
+
+    QMenu* aboutMenu = new QMenu(header);
+    aboutMenu->addAction(mAboutAction);
+    aboutMenu->addAction(mAboutQtAction);
+
+    QToolButton* aboutButton = new QToolButton(header);
+    aboutButton->setText(tr("About"));
+    aboutButton->setToolTip(tr("About this program"));
+    aboutButton->setIcon(QIcon(":/img/about.png"));
+    aboutButton->setIconSize(QSize(20, 20));
+    aboutButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    aboutButton->setMenu(aboutMenu);
+    aboutButton->setPopupMode(QToolButton::InstantPopup);
+    aboutButton->setProperty("headerAction", true);
+    aboutButton->setCursor(Qt::PointingHandCursor);
+    actionsLayout->addWidget(aboutButton);
+
+    headerLayout->addLayout(actionsLayout);
+    ui->verticalLayout_3->insertWidget(0, header);
+    ui->verticalLayout_3->setContentsMargins(16, 16, 16, 16);
+    ui->verticalLayout_3->setSpacing(12);
+    updateThemeButton();
+}
+
+void MainWindow::setupSectionCards()
+{
+    QWidget* uploadsCard = ui->layoutWidget;
+    QWidget* downloadsCard = ui->layoutWidget_2;
+
+    uploadsCard->setProperty("card", true);
+    uploadsCard->setAttribute(Qt::WA_StyledBackground, true);
+    downloadsCard->setProperty("card", true);
+    downloadsCard->setAttribute(Qt::WA_StyledBackground, true);
+
+    ui->verticalLayout->setContentsMargins(12, 12, 12, 12);
+    ui->verticalLayout->setSpacing(10);
+    ui->verticalLayout_2->setContentsMargins(12, 12, 12, 12);
+    ui->verticalLayout_2->setSpacing(10);
+    ui->splitter->setHandleWidth(10);
+
+    mUploadsCount = new QLabel(uploadsCard);
+    mUploadsCount->setProperty("sectionCount", true);
+    mUploadsCount->setAlignment(Qt::AlignCenter);
+    ui->horizontalLayout->insertWidget(2, mUploadsCount);
+
+    mDownloadsCount = new QLabel(downloadsCard);
+    mDownloadsCount->setProperty("sectionCount", true);
+    mDownloadsCount->setAlignment(Qt::AlignCenter);
+    ui->horizontalLayout_2->insertWidget(2, mDownloadsCount);
+
+    mUploadsEmpty = new QLabel(uploadsCard);
+    mUploadsEmpty->setProperty("emptyState", true);
+    mUploadsEmpty->setText(tr("No uploads yet.\nUse Send files or Send folder to get started."));
+    mUploadsEmpty->setAlignment(Qt::AlignCenter);
+    mUploadsEmpty->setWordWrap(true);
+    mUploadsEmpty->setMinimumHeight(72);
+    mUploadsEmpty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    ui->verticalLayout->insertWidget(1, mUploadsEmpty);
+
+    mDownloadsEmpty = new QLabel(downloadsCard);
+    mDownloadsEmpty->setProperty("emptyState", true);
+    mDownloadsEmpty->setText(tr("No downloads yet.\nIncoming files will appear here."));
+    mDownloadsEmpty->setAlignment(Qt::AlignCenter);
+    mDownloadsEmpty->setWordWrap(true);
+    mDownloadsEmpty->setMinimumHeight(72);
+    mDownloadsEmpty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    ui->verticalLayout_2->insertWidget(1, mDownloadsEmpty);
+
+    auto watchModel = [this](TransferTableModel* model) {
+        connect(model, &QAbstractItemModel::rowsInserted, this,
+                [this](const QModelIndex&, int, int) { updateSectionCounts(); });
+        connect(model, &QAbstractItemModel::rowsRemoved, this,
+                [this](const QModelIndex&, int, int) { updateSectionCounts(); });
+        connect(model, &QAbstractItemModel::modelReset, this,
+                [this]() { updateSectionCounts(); });
+        connect(model, &QAbstractItemModel::dataChanged, this,
+                [this](const QModelIndex&, const QModelIndex&, const QVector<int>&) {
+                    updateSectionCounts();
+                });
+    };
+    watchModel(mSenderModel);
+    watchModel(mReceiverModel);
+    updateSectionCounts();
+}
+
+void MainWindow::updateSectionCounts()
+{
+    if (!mUploadsCount || !mDownloadsCount || !mUploadsEmpty || !mDownloadsEmpty)
+        return;
+
+    auto activeCount = [](TransferTableModel* model) {
+        int count = 0;
+        for (int row = 0; row < model->rowCount(); ++row) {
+            TransferInfo* info = model->getTransferInfo(row);
+            if (!info)
+                continue;
+            const TransferState state = info->getState();
+            if (state == TransferState::Waiting || state == TransferState::Transfering ||
+                state == TransferState::Paused)
+                ++count;
+        }
+        return count;
+    };
+
+    const int senderTotal = mSenderModel->rowCount();
+    const int receiverTotal = mReceiverModel->rowCount();
+    mUploadsCount->setText(tr("%1 active / %2 total").arg(activeCount(mSenderModel)).arg(senderTotal));
+    mDownloadsCount->setText(tr("%1 active / %2 total").arg(activeCount(mReceiverModel)).arg(receiverTotal));
+
+    mUploadsEmpty->setVisible(senderTotal == 0);
+    mDownloadsEmpty->setVisible(receiverTotal == 0);
+    ui->senderTableView->setVisible(senderTotal > 0);
+    ui->receiverTableView->setVisible(receiverTotal > 0);
+}
+
+void MainWindow::updateThemeButton()
+{
+    if (!mThemeButton)
+        return;
+    mThemeButton->setText(mDarkMode ? tr("Light") : tr("Dark"));
+    mThemeButton->setToolTip(mDarkMode ? tr("Switch to light theme") : tr("Switch to dark theme"));
+    mThemeButton->setAccessibleName(mThemeButton->toolTip());
+}
+
+void MainWindow::toggleTheme()
+{
+    mDarkMode = !mDarkMode;
+    qApp->setStyleSheet(Theme::styleSheet(mDarkMode));
+    updateThemeButton();
 }
 
 void MainWindow::setupActions()
