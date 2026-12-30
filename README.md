@@ -11,6 +11,7 @@ LAN Share is a cross-platform application for transferring files and folders ove
 ## Features
 
 - Transfer single or multiple files and entire folders.
+- Discover Dukto peers and exchange files with them using the native Dukto protocol on TCP/UDP port `4644`.
 - Support multiple simultaneous receivers.
 - Pause, resume, or cancel transfers.
 - Modern main window with a device/status header and dedicated **Send files...** and **Send folders...** actions.
@@ -56,8 +57,8 @@ On Windows or macOS, open `src/LANShare.pro` with Qt Creator, select a Qt 5 kit,
 ## Usage
 
 1. Connect both devices to the same local network, wired or wireless.
-2. Launch LAN Share on both devices.
-3. On the sender, click **Send files...** or **Send folders...** in the header.
+2. Launch LAN Share on both devices. To use a Dukto peer, launch Dukto instead and allow TCP/UDP port `4644` through the firewall.
+3. On the sender, click **Send files...** or **Send folders...** in the header. Dukto devices are marked with **[Dukto]**.
 4. Select one or more receivers in the **Select Receiver** dialog and confirm.
 5. The receiver accepts incoming files automatically. Monitor progress in the upload and download cards.
 

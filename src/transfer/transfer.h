@@ -56,6 +56,7 @@ protected:
     void clearReadBuffer();
     void setSocket(QTcpSocket* socket);
 
+    virtual void onReadyRead();
     virtual void processPacket(QByteArray& data, PacketType type);
     virtual void processHeaderPacket(QByteArray& data);
     virtual void processDataPacket(QByteArray& data);
@@ -69,9 +70,6 @@ protected:
     QFile* mFile;
     QTcpSocket* mSocket;
     TransferInfo* mInfo;
-
-private Q_SLOTS:
-    void onReadyRead();
 
 private:
     QByteArray mBuff;

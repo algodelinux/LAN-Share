@@ -20,6 +20,8 @@
 #include <QJsonDocument>
 #include <QDir>
 #include <QFileInfo>
+#include <QtEndian>
+#include <algorithm>
 #include <cmath>
 
 #include "util.h"
@@ -84,10 +86,32 @@ bool hasSafePathComponents(const QString& rootPath, const QString& relativePath)
     }
     return true;
 }
+
+bool isSafeDuktoElementName(const QString& elementName)
+{
+    if (elementName.isEmpty() || elementName.size() > 64 * 1024 ||
+        elementName.contains(QChar(0)))
+        return false;
+    QString normalized = elementName;
+    normalized.replace('\\', '/');
+    if (normalized.startsWith('/') || QDir::isAbsolutePath(normalized))
+        return false;
+    const QStringList components = normalized.split('/', Qt::KeepEmptyParts);
+    for (const QString& component : components) {
+        if (component.isEmpty() || component == "." || component == ".." || component.contains(':'))
+            return false;
+    }
+    return true;
+}
 }
 
 Receiver::Receiver(const Device& sender, QTcpSocket* socket, QObject* parent)
-    : Transfer(socket, parent), mSenderDev(sender), mFileSize(0), mBytesRead(0)
+    : Receiver(sender, socket, Device::Protocol::LanShare, parent)
+{
+}
+
+Receiver::Receiver(const Device& sender, QTcpSocket* socket, Device::Protocol protocol, QObject* parent)
+    : Transfer(socket, parent), mSenderDev(sender), mProtocol(protocol), mFileSize(0), mBytesRead(0)
 {
     mInfo->setState(TransferState::Waiting);
     connect(mSocket, &QTcpSocket::disconnected, this, &Receiver::onDisconnected);
@@ -96,11 +120,34 @@ Receiver::Receiver(const Device& sender, QTcpSocket* socket, QObject* parent)
     mInfo->setPeer(sender);
 }
 
+void Receiver::start()
+{
+    if (!mSocket)
+        return;
+    if (mProtocol == Device::Protocol::Dukto)
+        processDuktoData();
+    else if (mSocket->bytesAvailable() > 0)
+        onReadyRead();
+}
+
+void Receiver::onReadyRead()
+{
+    if (mProtocol == Device::Protocol::Dukto) {
+        if (mInfo->getState() != TransferState::Paused)
+            processDuktoData();
+        return;
+    }
+    Transfer::onReadyRead();
+}
+
 void Receiver::resume()
 {
     if (mInfo->canResume()) {
         mInfo->setState(mInfo->getLastState());
-        writePacket(0, PacketType::Resume, QByteArray());
+        if (mProtocol == Device::Protocol::Dukto)
+            start();
+        else
+            writePacket(0, PacketType::Resume, QByteArray());
     }
 }
 
@@ -108,7 +155,8 @@ void Receiver::pause()
 {
     if (mInfo->canPause()) {
         mInfo->setState(TransferState::Paused);
-        writePacket(0, PacketType::Pause, QByteArray());
+        if (mProtocol != Device::Protocol::Dukto)
+            writePacket(0, PacketType::Pause, QByteArray());
     }
 }
 
@@ -118,13 +166,19 @@ void Receiver::cancel()
         mInfo->setState(TransferState::Cancelled);
         mInfo->setProgress(0);
         clearReadBuffer();
-        writePacket(0, PacketType::Cancel, QByteArray());
+        mDuktoBuff.clear();
+        if (mProtocol != Device::Protocol::Dukto)
+            writePacket(0, PacketType::Cancel, QByteArray());
         if (mFile) {
             mFile->close();
             mFile->remove();
         }
-        if (mSocket)
-            mSocket->disconnectFromHost();
+        if (mSocket) {
+            if (mProtocol == Device::Protocol::Dukto)
+                mSocket->abort();
+            else
+                mSocket->disconnectFromHost();
+        }
     }
 }
 
@@ -146,9 +200,271 @@ void Receiver::failTransfer(const QString& error, bool removeFile)
     }
     mInfo->setState(TransferState::Disconnected);
     clearReadBuffer();
+    mDuktoBuff.clear();
     if (mSocket)
         mSocket->disconnectFromHost();
     emit mInfo->errorOcurred(error);
+}
+
+void Receiver::processDuktoData()
+{
+    if (!mSocket || mInfo->getState() == TransferState::Finish ||
+        mInfo->getState() == TransferState::Cancelled ||
+        mInfo->getState() == TransferState::Disconnected)
+        return;
+    mDuktoBuff.append(mSocket->readAll());
+
+    while (mInfo->getState() != TransferState::Finish &&
+           mInfo->getState() != TransferState::Cancelled &&
+           mInfo->getState() != TransferState::Disconnected &&
+           mInfo->getState() != TransferState::Paused) {
+        switch (mDuktoState) {
+        case DuktoState::TotalElements: {
+            if (mDuktoBuff.size() < static_cast<int>(sizeof(qint64)))
+                return;
+            const qint64 value = qFromLittleEndian<qint64>(
+                        reinterpret_cast<const uchar*>(mDuktoBuff.constData()));
+            mDuktoBuff.remove(0, sizeof(qint64));
+            if (value <= 0 || value > 1000000) {
+                failTransfer(tr("Invalid Dukto element count"));
+                return;
+            }
+            mDuktoSessionElements = value;
+            mDuktoState = DuktoState::TotalSize;
+            break;
+        }
+        case DuktoState::TotalSize: {
+            if (mDuktoBuff.size() < static_cast<int>(sizeof(qint64)))
+                return;
+            const qint64 value = qFromLittleEndian<qint64>(
+                        reinterpret_cast<const uchar*>(mDuktoBuff.constData()));
+            mDuktoBuff.remove(0, sizeof(qint64));
+            if (value < 0) {
+                failTransfer(tr("Invalid Dukto session size"));
+                return;
+            }
+            mDuktoSessionBytes = value;
+            mInfo->setDataSize(value);
+            mInfo->setState(TransferState::Transfering);
+            mDuktoState = DuktoState::ElementName;
+            break;
+        }
+        case DuktoState::ElementName: {
+            const int terminator = mDuktoBuff.indexOf('\0');
+            if (terminator < 0) {
+                if (mDuktoBuff.size() > 64 * 1024)
+                    failTransfer(tr("Dukto element name is too long"));
+                return;
+            }
+            const QString name = QString::fromUtf8(mDuktoBuff.left(terminator));
+            mDuktoBuff.remove(0, terminator + 1);
+            if (!isSafeDuktoElementName(name)) {
+                failTransfer(tr("Invalid file path"));
+                return;
+            }
+            if (name == QStringLiteral("___DUKTO___TEXT___")) {
+                failTransfer(tr("Dukto text messages are not supported"));
+                return;
+            }
+            mDuktoElementName = name;
+            mDuktoState = DuktoState::ElementSize;
+            break;
+        }
+        case DuktoState::ElementSize: {
+            if (mDuktoBuff.size() < static_cast<int>(sizeof(qint64)))
+                return;
+            const qint64 value = qFromLittleEndian<qint64>(
+                        reinterpret_cast<const uchar*>(mDuktoBuff.constData()));
+            mDuktoBuff.remove(0, sizeof(qint64));
+            if (value < -1 || mDuktoSessionBytesReceived > mDuktoSessionBytes ||
+                (value > 0 && value > mDuktoSessionBytes - mDuktoSessionBytesReceived)) {
+                failTransfer(tr("Invalid Dukto element size"));
+                return;
+            }
+            mDuktoElementSize = value;
+            mDuktoElementBytesRead = 0;
+            mDuktoElementIsDirectory = value == -1;
+            mFileSize = mDuktoElementIsDirectory ? 0 : value;
+            mBytesRead = 0;
+            if (!prepareDuktoElement())
+                return;
+            mDuktoState = DuktoState::ElementData;
+            if (mDuktoElementIsDirectory || mDuktoElementSize == 0) {
+                completeDuktoElement();
+                if (mInfo->getState() == TransferState::Finish ||
+                    mInfo->getState() == TransferState::Disconnected)
+                    return;
+            }
+            break;
+        }
+        case DuktoState::ElementData: {
+            if (mDuktoElementIsDirectory) {
+                completeDuktoElement();
+                break;
+            }
+            const qint64 remaining = mDuktoElementSize - mDuktoElementBytesRead;
+            if (remaining < 0 || !mFile || !mFile->isOpen()) {
+                failTransfer(tr("Invalid Dukto file state"));
+                return;
+            }
+            if (remaining == 0) {
+                completeDuktoElement();
+                break;
+            }
+            if (mDuktoBuff.isEmpty())
+                return;
+
+            const int chunkSize = static_cast<int>(std::min<qint64>(remaining, mDuktoBuff.size()));
+            qint64 totalWritten = 0;
+            while (totalWritten < chunkSize) {
+                const qint64 written = mFile->write(mDuktoBuff.constData() + totalWritten,
+                                                    chunkSize - totalWritten);
+                if (written <= 0) {
+                    failTransfer(tr("Failed to write file"));
+                    return;
+                }
+                totalWritten += written;
+            }
+            mDuktoBuff.remove(0, chunkSize);
+            mDuktoElementBytesRead += totalWritten;
+            mDuktoSessionBytesReceived += totalWritten;
+            mBytesRead += totalWritten;
+            if (mDuktoSessionBytes > 0) {
+                const long double progress = static_cast<long double>(mDuktoSessionBytesReceived) * 100.0L /
+                                             static_cast<long double>(mDuktoSessionBytes);
+                mInfo->setProgress(static_cast<int>(progress));
+            }
+            if (mDuktoElementBytesRead == mDuktoElementSize)
+                completeDuktoElement();
+            break;
+        }
+        }
+    }
+}
+
+bool Receiver::prepareDuktoElement()
+{
+    auto fail = [this](const QString& error) {
+        failTransfer(error);
+        return false;
+    };
+
+    QString normalized = mDuktoElementName;
+    normalized.replace('\\', '/');
+    QStringList components = normalized.split('/', Qt::SkipEmptyParts);
+    if (components.isEmpty())
+        return fail(tr("Invalid file path"));
+
+    QDir downloadDir(Settings::instance()->getDownloadDir());
+    if (!QDir().mkpath(downloadDir.absolutePath()))
+        return fail(tr("Failed to create download folder"));
+    const QString rootPath = downloadDir.canonicalPath();
+    if (rootPath.isEmpty())
+        return fail(tr("Invalid file path"));
+
+    if (mDuktoElementIsDirectory || components.size() > 1) {
+        const QString originalRoot = components.first();
+        QString mappedRoot = mDuktoDirectoryNames.value(originalRoot);
+        if (!mDuktoDirectoryNames.contains(originalRoot)) {
+            mappedRoot = originalRoot;
+            if (!Settings::instance()->getReplaceExistingFile())
+                mappedRoot = QFileInfo(Util::getUniqueFileName(originalRoot, rootPath)).fileName();
+            mDuktoDirectoryNames.insert(originalRoot, mappedRoot);
+        }
+        components[0] = mappedRoot;
+    }
+
+    QString relativePath = components.join('/');
+    if (!hasSafePathComponents(rootPath, relativePath))
+        return fail(tr("Invalid file path"));
+
+    if (mDuktoElementIsDirectory) {
+        const QString destinationPath = QDir(rootPath).filePath(relativePath);
+        if (!QDir().mkpath(destinationPath))
+            return fail(tr("Failed to create download folder"));
+        const QString canonicalPath = QDir(destinationPath).canonicalPath();
+        if (canonicalPath.isEmpty() || !isWithinDirectory(rootPath, canonicalPath) ||
+            !hasSafePathComponents(rootPath, relativePath))
+            return fail(tr("Invalid file path"));
+        mInfo->setFilePath(destinationPath);
+        emit mInfo->fileOpened();
+        return true;
+    }
+
+    QString parentRelativePath = components.mid(0, components.size() - 1).join('/');
+    const QString destinationFolder = parentRelativePath.isEmpty() ? rootPath :
+                                      QDir(rootPath).filePath(parentRelativePath);
+    if (!QDir().mkpath(destinationFolder))
+        return fail(tr("Failed to create download folder"));
+
+    QString fileName = components.last();
+    if (!Settings::instance()->getReplaceExistingFile())
+        fileName = QFileInfo(Util::getUniqueFileName(fileName, destinationFolder)).fileName();
+    components[components.size() - 1] = fileName;
+    relativePath = components.join('/');
+
+    const QString canonicalFolderPath = QDir(destinationFolder).canonicalPath();
+    const QString destinationPath = QDir(destinationFolder).filePath(fileName);
+    if (canonicalFolderPath.isEmpty() || !isWithinDirectory(rootPath, canonicalFolderPath) ||
+        QFileInfo(destinationPath).isSymLink() || !hasSafePathComponents(rootPath, relativePath))
+        return fail(tr("Invalid file path"));
+
+    mFile = new QFile(destinationPath, this);
+    if (!mFile->open(QIODevice::WriteOnly))
+        return fail(tr("Failed to write ") + destinationPath);
+
+    mInfo->setFilePath(destinationPath);
+    emit mInfo->fileOpened();
+    return true;
+}
+
+void Receiver::completeDuktoElement()
+{
+    if (!mDuktoElementIsDirectory) {
+        if (!mFile || !mFile->isOpen() || mDuktoElementBytesRead != mDuktoElementSize) {
+            failTransfer(tr("Incomplete transfer"));
+            return;
+        }
+        if (!mFile->flush()) {
+            failTransfer(tr("Failed to write file"));
+            return;
+        }
+        mFile->close();
+        if (mFile->error() != QFile::NoError) {
+            failTransfer(tr("Failed to write file"));
+            return;
+        }
+        delete mFile;
+        mFile = nullptr;
+    }
+
+    mDuktoElementsReceived++;
+    mDuktoElementName.clear();
+    mDuktoElementSize = 0;
+    mDuktoElementBytesRead = 0;
+    if (mDuktoElementsReceived == mDuktoSessionElements) {
+        finishDuktoSession();
+        return;
+    }
+    if (mDuktoElementsReceived > mDuktoSessionElements) {
+        failTransfer(tr("Invalid Dukto element count"));
+        return;
+    }
+    mDuktoState = DuktoState::ElementName;
+}
+
+void Receiver::finishDuktoSession()
+{
+    if (mDuktoElementsReceived != mDuktoSessionElements ||
+        mDuktoSessionBytesReceived != mDuktoSessionBytes || !mDuktoBuff.isEmpty()) {
+        failTransfer(tr("Incomplete transfer"));
+        return;
+    }
+    mInfo->setProgress(100);
+    mInfo->setState(TransferState::Finish);
+    if (mSocket)
+        mSocket->disconnectFromHost();
+    emit mInfo->done();
 }
 
 void Receiver::processHeaderPacket(QByteArray& data)

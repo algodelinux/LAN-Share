@@ -24,12 +24,33 @@ TransferServer::TransferServer(DeviceListModel* devList, QObject *parent) : QObj
 {
     mDevList = devList;
     mServer = new QTcpServer(this);
+    mDuktoServer = new QTcpServer(this);
     connect(mServer, &QTcpServer::newConnection, this, &TransferServer::onNewConnection);
+    connect(mDuktoServer, &QTcpServer::newConnection, this, &TransferServer::onNewDuktoConnection);
 }
 
 bool TransferServer::listen(const QHostAddress &addr)
 {
-    return mServer->listen(addr, Settings::instance()->getTransferPort());
+    return listen(addr, Settings::instance()->getTransferPort(), Device::DefaultDuktoPort);
+}
+
+bool TransferServer::listen(const QHostAddress &addr, quint16 lanSharePort, quint16 duktoPort)
+{
+    const bool lanShareListening = mServer->listen(addr, lanSharePort);
+    bool duktoListening = false;
+    if (lanSharePort != duktoPort || lanSharePort == 0)
+        duktoListening = mDuktoServer->listen(addr, duktoPort);
+    return lanShareListening && duktoListening;
+}
+
+quint16 TransferServer::transferPort() const
+{
+    return mServer->serverPort();
+}
+
+quint16 TransferServer::duktoTransferPort() const
+{
+    return mDuktoServer->serverPort();
 }
 
 void TransferServer::onNewConnection()
@@ -38,8 +59,27 @@ void TransferServer::onNewConnection()
         QTcpSocket* socket = mServer->nextPendingConnection();
         if (!socket)
             continue;
-        Device dev = mDevList->device(socket->peerAddress());
+        Device dev = mDevList->device(socket->peerAddress(), Device::Protocol::LanShare);
         Receiver* rec = new Receiver(dev, socket);
         emit newReceiverAdded(rec);
+        rec->start();
+    }
+}
+
+void TransferServer::onNewDuktoConnection()
+{
+    while (mDuktoServer->hasPendingConnections()) {
+        QTcpSocket* socket = mDuktoServer->nextPendingConnection();
+        if (!socket)
+            continue;
+        Device dev = mDevList->device(socket->peerAddress(), Device::Protocol::Dukto);
+        if (!dev.isValid()) {
+            const QString address = socket->peerAddress().toString();
+            dev = Device(QStringLiteral("dukto:%1").arg(address), address, QStringLiteral("Dukto"),
+                         socket->peerAddress(), Device::Protocol::Dukto, mDuktoServer->serverPort());
+        }
+        Receiver* rec = new Receiver(dev, socket, Device::Protocol::Dukto);
+        emit newReceiverAdded(rec);
+        rec->start();
     }
 }

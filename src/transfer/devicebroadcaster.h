@@ -36,9 +36,14 @@ class DeviceBroadcaster : public QObject
 
 public:
     explicit DeviceBroadcaster(QObject *parent = nullptr);
+    DeviceBroadcaster(quint16 broadcastPort, quint16 duktoPort, QObject *parent = nullptr);
+
+    quint16 broadcastPort() const;
+    quint16 duktoPort() const;
 
 Q_SIGNALS:
     void broadcastReceived(const Device& fromDevice);
+    void broadcastRemoved(const Device& fromDevice);
 
 public Q_SLOTS:
     void start();
@@ -46,12 +51,20 @@ public Q_SLOTS:
 
 private Q_SLOTS:
     void processBroadcast();
+    void processDuktoBroadcast();
 
 private:
     QVector<QHostAddress> getBroadcastAddressFromInterfaces();
+    QString duktoSignature() const;
+    void sendDuktoBroadcast();
+    bool sendDuktoHello(const QHostAddress& target, quint16 port, bool broadcast);
+    Device deviceFromDuktoSignature(const QHostAddress& address, const QString& signature,
+                                    quint16 transferPort) const;
 
     QTimer mTimer;
     QUdpSocket mUdpSock;
+    QUdpSocket mDuktoUdpSock;
+    QHash<QHostAddress, Device> mDuktoDevices;
 };
 
 #endif // DEVICEBROADCASTER_H

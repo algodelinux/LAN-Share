@@ -36,6 +36,7 @@ public:
     void cancel() override;
 
 private Q_SLOTS:
+    void onReadyRead() override;
     void onBytesWritten(qint64 bytes);
     void onConnected();
     void onDisconnected();
@@ -45,6 +46,8 @@ private:
     void finish();
     void sendData();
     void sendHeader();
+    void sendDuktoHeader();
+    bool isDukto() const;
 
     void processCancelPacket(QByteArray& data) override;
     void processPausePacket(QByteArray& data) override;
@@ -63,6 +66,7 @@ private:
     bool mPaused;
     bool mPausedByReceiver;
     bool mIsHeaderSent;
+    bool mDuktoFinishPending{false};
 };
 
 #endif // SENDER_H
